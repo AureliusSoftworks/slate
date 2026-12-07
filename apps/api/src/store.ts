@@ -1,0 +1,903 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  documentFromProse,
+  hashSlateSectionDocument,
+  projectSlateSectionHierarchy,
+  proposePremise,
+  proposeSpine,
+  resolveSlateSpark,
+  slateSha256,
+  splitSlateImportedManuscript,
+  transformSlateLockedRangesForTextEdit,
+  workingTitleFromSpark,
+  composeDeterministicDraft,
+  composeDeterministicRevision,
+  type SlateDirectionScope,
+  type SlateLockedRange,
+  type SlateRevisionAction,
+  type SlateSectionDocumentV1,
+  type SlateSectionKind,
+} from "@slate/shared";
+import { SlateHttpError, SlateNotFoundError, SlateStaleWriteError } from "./errors.js";
+
+export type SlatePhase = "shape" | "draft" | "refine";
+export type SlateProseMode = "offline" | "auto" | "online";
+export type SlateSourceLane = "spark" | "import";
+
+const SCOPES = new Set<SlateDirectionScope>(["beat", "passage", "scene"]);
+const ACTIONS = new Set<SlateRevisionAction>([
+  "deepen",
+  "condense",
+  "rewrite",
+  "reframe",
+  "cut",
+  "direct",
+]);
+
+interface SectionRow {
+  id: string;
+  owner_id: string;
+  project_id: string;
+  parent_section_id: string | null;
+  kind: SlateSectionKind;
+  ordinal: number;
+  title: string;
+  summary: string;
+  direction: string;
+  status: string;
+  locked: number;
+  locked_ranges_json: string;
+  revision: number;
+  document_json: string;
+  document_hash: string;
+  prose: string;
+  prose_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SlateSectionRecord {
+  id: string;
+  parentSectionId: string | null;
+  kind: SlateSectionKind;
+  ordinal: number;
+  title: string;
+  summary: string;
+  direction: string;
+  status: string;
+  locked: boolean;
+  lockedRanges: SlateLockedRange[];
+  revision: number;
+  document: SlateSectionDocumentV1;
+  documentHash: string;
+  prose: string;
+  proseHash: string;
+}
+
+export interface SlateProposalRecord {
+  id: string;
+  sectionId: string;
+  action: string;
+  direction: string;
+  scope: SlateDirectionScope;
+  originalText: string;
+  proposedText: string;
+  status: "pending" | "accepted" | "rejected";
+  baseRevision: number;
+  provider: string;
+  model: string;
+  contentHash: string;
+  targetArtifact: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface SlateSourceRecord {
+  id: string;
+  sectionId: string;
+  sourceRevision: number;
+  content: string;
+  contentHash: string;
+  authority: "human" | "ai" | "procedural";
+  kind: string;
+  createdAt: string;
+}
+
+export interface SlateProjectRecord {
+  id: string;
+  seriesId: string;
+  title: string;
+  titleOrigin: "writer" | "spark" | "material";
+  sourceLane: SlateSourceLane;
+  sparkTemplate: string;
+  sparkResolved: string;
+  premise: string;
+  phase: SlatePhase;
+  proseMode: SlateProseMode;
+  directionScope: SlateDirectionScope;
+  planApproved: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sections: SlateSectionRecord[];
+  proposals: SlateProposalRecord[];
+  sources: SlateSourceRecord[];
+  characters: Array<{ id: string; name: string; role: string }>;
+  threads: Array<{ id: string; label: string; status: string }>;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function parseRanges(json: string): SlateLockedRange[] {
+  const value = JSON.parse(json) as SlateLockedRange[];
+  return Array.isArray(value) ? value : [];
+}
+
+function sectionFromRow(row: SectionRow): SlateSectionRecord {
+  return {
+    id: row.id,
+    parentSectionId: row.parent_section_id,
+    kind: row.kind,
+    ordinal: row.ordinal,
+    title: row.title,
+    summary: row.summary,
+    direction: row.direction,
+    status: row.status,
+    locked: row.locked === 1,
+    lockedRanges: parseRanges(row.locked_ranges_json),
+    revision: row.revision,
+    document: JSON.parse(row.document_json) as SlateSectionDocumentV1,
+    documentHash: row.document_hash,
+    prose: row.prose,
+    proseHash: row.prose_hash,
+  };
+}
+
+function requireScope(value: unknown): SlateDirectionScope {
+  if (typeof value === "string" && SCOPES.has(value as SlateDirectionScope)) {
+    return value as SlateDirectionScope;
+  }
+  return "passage";
+}
+
+function listSectionRows(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+): SectionRow[] {
+  return db
+    .prepare(
+      `SELECT * FROM sections
+        WHERE owner_id = ? AND project_id = ?
+        ORDER BY ordinal ASC`,
+    )
+    .all(ownerId, projectId) as unknown as SectionRow[];
+}
+
+/**
+ * Recomputes parent links from stable order and writes only the rows that
+ * changed. Older flat records pick up the hierarchy when a project reopens.
+ */
+export function backfillSectionHierarchy(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+): void {
+  const original = listSectionRows(db, ownerId, projectId);
+  const projection = projectSlateSectionHierarchy(
+    original.map((row) => ({
+      ...row,
+      parentSectionId: row.parent_section_id,
+    })),
+  );
+  if (!projection.changed) return;
+  const update = db.prepare(
+    `UPDATE sections SET parent_section_id = ?
+      WHERE id = ? AND owner_id = ? AND project_id = ?`,
+  );
+  db.exec("BEGIN");
+  try {
+    projection.rows.forEach((row, index) => {
+      if (row.parentSectionId === original[index]!.parent_section_id) return;
+      const result = update.run(row.parentSectionId, row.id, ownerId, projectId);
+      if (result.changes !== 1) {
+        throw new Error("Section hierarchy changed during persistence.");
+      }
+    });
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function insertSection(
+  db: DatabaseSync,
+  input: {
+    ownerId: string;
+    projectId: string;
+    kind: SlateSectionKind;
+    ordinal: number;
+    title: string;
+    summary: string;
+    prose: string;
+    status: string;
+  },
+): void {
+  const id = randomUUID();
+  const stamp = nowIso();
+  const document = documentFromProse(input.prose, null, id);
+  const hashes = hashSlateSectionDocument(document);
+  db.prepare(
+    `INSERT INTO sections (
+      id, owner_id, project_id, parent_section_id, kind, ordinal, title, summary,
+      direction, status, locked, locked_ranges_json, revision, document_json,
+      document_hash, prose, prose_hash, created_at, updated_at
+    ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, '', ?, 0, '[]', 0, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.ownerId,
+    input.projectId,
+    input.kind,
+    input.ordinal,
+    input.title,
+    input.summary,
+    input.status,
+    JSON.stringify(document),
+    hashes.documentHash,
+    hashes.prose,
+    hashes.proseHash,
+    stamp,
+    stamp,
+  );
+  if (hashes.prose.length > 0) {
+    recordSource(db, {
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      sectionId: id,
+      sourceRevision: 0,
+      content: hashes.prose,
+      authority: "human",
+      kind: input.kind === "imported" ? "import" : "plan",
+    });
+  }
+}
+
+function recordSource(
+  db: DatabaseSync,
+  input: {
+    ownerId: string;
+    projectId: string;
+    sectionId: string;
+    sourceRevision: number;
+    content: string;
+    authority: "human" | "ai" | "procedural";
+    kind: string;
+  },
+): SlateSourceRecord {
+  const id = randomUUID();
+  const createdAt = nowIso();
+  const contentHash = slateSha256(input.content);
+  db.prepare(
+    `INSERT INTO sources (
+      id, owner_id, project_id, section_id, source_revision, content,
+      content_hash, authority, kind, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.ownerId,
+    input.projectId,
+    input.sectionId,
+    input.sourceRevision,
+    input.content,
+    contentHash,
+    input.authority,
+    input.kind,
+    createdAt,
+  );
+  return {
+    id,
+    sectionId: input.sectionId,
+    sourceRevision: input.sourceRevision,
+    content: input.content,
+    contentHash,
+    authority: input.authority,
+    kind: input.kind,
+    createdAt,
+  };
+}
+
+function touchProject(db: DatabaseSync, ownerId: string, projectId: string): void {
+  db.prepare(
+    `UPDATE projects SET updated_at = ? WHERE id = ? AND owner_id = ?`,
+  ).run(nowIso(), projectId, ownerId);
+}
+
+function readProjectRow(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+): Record<string, unknown> {
+  const row = db
+    .prepare(`SELECT * FROM projects WHERE id = ? AND owner_id = ?`)
+    .get(projectId, ownerId) as Record<string, unknown> | undefined;
+  if (!row) throw new SlateNotFoundError("Project not found.");
+  return row;
+}
+
+function mapProposal(row: Record<string, unknown>): SlateProposalRecord {
+  return {
+    id: String(row.id),
+    sectionId: String(row.section_id),
+    action: String(row.action),
+    direction: String(row.direction),
+    scope: requireScope(row.scope),
+    originalText: String(row.original_text),
+    proposedText: String(row.proposed_text),
+    status: String(row.status) as SlateProposalRecord["status"],
+    baseRevision: Number(row.base_revision),
+    provider: String(row.provider),
+    model: String(row.model),
+    contentHash: String(row.content_hash),
+    targetArtifact: String(row.target_artifact),
+    createdAt: String(row.created_at),
+    resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
+  };
+}
+
+/** Loads one owner's project. Another owner id cannot read it. */
+export function getProject(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+): SlateProjectRecord {
+  backfillSectionHierarchy(db, ownerId, projectId);
+  const row = readProjectRow(db, ownerId, projectId);
+  const sections = listSectionRows(db, ownerId, projectId).map(sectionFromRow);
+  const proposals = (
+    db
+      .prepare(
+        `SELECT * FROM proposals WHERE owner_id = ? AND project_id = ?
+          ORDER BY created_at ASC`,
+      )
+      .all(ownerId, projectId) as unknown as Record<string, unknown>[]
+  ).map(mapProposal);
+  const sources = (
+    db
+      .prepare(
+        `SELECT * FROM sources WHERE owner_id = ? AND project_id = ?
+          ORDER BY created_at ASC`,
+      )
+      .all(ownerId, projectId) as unknown as Record<string, unknown>[]
+  ).map((source) => ({
+    id: String(source.id),
+    sectionId: String(source.section_id),
+    sourceRevision: Number(source.source_revision),
+    content: String(source.content),
+    contentHash: String(source.content_hash),
+    authority: String(source.authority) as SlateSourceRecord["authority"],
+    kind: String(source.kind),
+    createdAt: String(source.created_at),
+  }));
+  const characters = (
+    db
+      .prepare(
+        `SELECT id, name, role FROM characters
+          WHERE owner_id = ? AND project_id = ? ORDER BY created_at ASC`,
+      )
+      .all(ownerId, projectId) as unknown as Array<{
+      id: string;
+      name: string;
+      role: string;
+    }>
+  );
+  const threads = (
+    db
+      .prepare(
+        `SELECT id, label, status FROM threads
+          WHERE owner_id = ? AND project_id = ? ORDER BY created_at ASC`,
+      )
+      .all(ownerId, projectId) as unknown as Array<{
+      id: string;
+      label: string;
+      status: string;
+    }>
+  );
+  return {
+    id: String(row.id),
+    seriesId: String(row.series_id),
+    title: String(row.title),
+    titleOrigin: String(row.title_origin) as SlateProjectRecord["titleOrigin"],
+    sourceLane: String(row.source_lane) as SlateSourceLane,
+    sparkTemplate: String(row.spark_template),
+    sparkResolved: String(row.spark_resolved),
+    premise: String(row.premise),
+    phase: String(row.phase) as SlatePhase,
+    proseMode: String(row.prose_mode) as SlateProseMode,
+    directionScope: requireScope(row.direction_scope),
+    planApproved: Number(row.plan_approved) === 1,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    sections,
+    proposals,
+    sources,
+    characters,
+    threads,
+  };
+}
+
+export function listProjects(
+  db: DatabaseSync,
+  ownerId: string,
+): Array<{ id: string; title: string; phase: string; updatedAt: string }> {
+  return db
+    .prepare(
+      `SELECT id, title, phase, updated_at AS updatedAt
+         FROM projects WHERE owner_id = ?
+         ORDER BY updated_at DESC`,
+    )
+    .all(ownerId) as unknown as Array<{
+    id: string;
+    title: string;
+    phase: string;
+    updatedAt: string;
+  }>;
+}
+
+export function createProject(
+  db: DatabaseSync,
+  ownerId: string,
+  input: {
+    lane: SlateSourceLane;
+    title?: string;
+    sparkTemplate?: string;
+    wildcardRoll?: number;
+    importedText?: string;
+    proseMode?: SlateProseMode;
+  },
+): SlateProjectRecord {
+  const lane = input.lane === "import" ? "import" : "spark";
+  const stamp = nowIso();
+  const seriesId = randomUUID();
+  const projectId = randomUUID();
+  const spark = resolveSlateSpark(input.sparkTemplate ?? "", input.wildcardRoll ?? 0);
+  const imported = input.importedText ?? "";
+  if (lane === "import" && spark.template.trim().length > 0) {
+    throw new SlateHttpError(
+      400,
+      "blended_source",
+      "Import replaces the spark. Send only one source lane.",
+    );
+  }
+  const writerTitle = input.title?.trim() ?? "";
+  const title =
+    writerTitle ||
+    (lane === "import"
+      ? workingTitleFromSpark(imported) || "Imported story"
+      : workingTitleFromSpark(spark.resolved));
+  const titleOrigin = writerTitle
+    ? "writer"
+    : lane === "import"
+      ? "material"
+      : "spark";
+  const premise = lane === "spark" ? proposePremise(spark.resolved) : "";
+  db.prepare(
+    `INSERT INTO series (id, owner_id, title, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(seriesId, ownerId, title, stamp, stamp);
+  db.prepare(
+    `INSERT INTO projects (
+      id, owner_id, series_id, title, title_origin, source_lane, spark_template,
+      spark_resolved, premise, phase, prose_mode, direction_scope, plan_approved,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shape', ?, 'scene', 0, ?, ?)`,
+  ).run(
+    projectId,
+    ownerId,
+    seriesId,
+    title,
+    titleOrigin,
+    lane,
+    lane === "spark" ? spark.template : "",
+    lane === "spark" ? spark.resolved : "",
+    premise,
+    input.proseMode ?? "offline",
+    stamp,
+    stamp,
+  );
+  if (lane === "import") {
+    const pieces = splitSlateImportedManuscript(imported);
+    pieces.forEach((piece, index) => {
+      insertSection(db, {
+        ownerId,
+        projectId,
+        kind: "imported",
+        ordinal: index,
+        title: piece.title,
+        summary: "",
+        prose: piece.prose,
+        status: "imported",
+      });
+    });
+  } else {
+    proposeSpine(spark.resolved).forEach((item, index) => {
+      insertSection(db, {
+        ownerId,
+        projectId,
+        kind: item.kind,
+        ordinal: index,
+        title: item.title,
+        summary: item.summary,
+        prose: "",
+        status: "planned",
+      });
+    });
+  }
+  backfillSectionHierarchy(db, ownerId, projectId);
+  return getProject(db, ownerId, projectId);
+}
+
+export function updateShape(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: {
+    premise?: string;
+    title?: string;
+    sections?: Array<{
+      id: string;
+      title?: string;
+      summary?: string;
+      locked?: boolean;
+      ordinal?: number;
+    }>;
+    approvePlan?: boolean;
+  },
+): SlateProjectRecord {
+  readProjectRow(db, ownerId, projectId);
+  if (typeof input.premise === "string") {
+    db.prepare(
+      `UPDATE projects SET premise = ? WHERE id = ? AND owner_id = ?`,
+    ).run(input.premise, projectId, ownerId);
+  }
+  if (typeof input.title === "string" && input.title.trim()) {
+    db.prepare(
+      `UPDATE projects SET title = ?, title_origin = 'writer'
+        WHERE id = ? AND owner_id = ?`,
+    ).run(input.title.trim(), projectId, ownerId);
+  }
+  if (input.sections) {
+    const update = db.prepare(
+      `UPDATE sections
+          SET title = ?, summary = ?, locked = ?, ordinal = ?
+        WHERE id = ? AND owner_id = ? AND project_id = ?`,
+    );
+    for (const section of input.sections) {
+      const current = db
+        .prepare(
+          `SELECT title, summary, locked, ordinal FROM sections
+            WHERE id = ? AND owner_id = ? AND project_id = ?`,
+        )
+        .get(section.id, ownerId, projectId) as
+        | { title: string; summary: string; locked: number; ordinal: number }
+        | undefined;
+      if (!current) throw new SlateNotFoundError("Section not found.");
+      update.run(
+        section.title ?? current.title,
+        section.summary ?? current.summary,
+        section.locked === undefined ? current.locked : section.locked ? 1 : 0,
+        section.ordinal ?? current.ordinal,
+        section.id,
+        ownerId,
+        projectId,
+      );
+    }
+  }
+  if (input.approvePlan) {
+    db.prepare(
+      `UPDATE projects SET plan_approved = 1, phase = 'draft'
+        WHERE id = ? AND owner_id = ?`,
+    ).run(projectId, ownerId);
+  }
+  touchProject(db, ownerId, projectId);
+  return getProject(db, ownerId, projectId);
+}
+
+function sectionRow(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  sectionId: string,
+): SectionRow {
+  const row = db
+    .prepare(
+      `SELECT * FROM sections
+        WHERE id = ? AND owner_id = ? AND project_id = ?`,
+    )
+    .get(sectionId, ownerId, projectId) as unknown as SectionRow | undefined;
+  if (!row) throw new SlateNotFoundError("Section not found.");
+  return row;
+}
+
+/**
+ * Compare-and-swap save. A stale expected revision fails and leaves the
+ * stored prose, hashes, and locks untouched.
+ */
+export function saveSectionProse(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  sectionId: string,
+  input: { expectedRevision: number; prose: string; lockedRanges?: SlateLockedRange[] },
+): SlateSectionRecord {
+  const current = sectionRow(db, ownerId, projectId, sectionId);
+  if (current.revision !== input.expectedRevision) {
+    throw new SlateStaleWriteError(current.revision);
+  }
+  const previousRanges = parseRanges(current.locked_ranges_json);
+  const nextRanges =
+    input.lockedRanges ??
+    transformSlateLockedRangesForTextEdit(
+      current.prose,
+      input.prose,
+      previousRanges,
+    );
+  const document = documentFromProse(
+    input.prose,
+    JSON.parse(current.document_json) as SlateSectionDocumentV1,
+    sectionId,
+  );
+  const hashes = hashSlateSectionDocument(document);
+  const stamp = nowIso();
+  const nextRevision = current.revision + 1;
+  const result = db
+    .prepare(
+      `UPDATE sections
+          SET prose = ?, prose_hash = ?, document_json = ?, document_hash = ?,
+              locked_ranges_json = ?, revision = ?, updated_at = ?,
+              status = CASE WHEN status = 'planned' AND length(?) > 0 THEN 'drafted' ELSE status END
+        WHERE id = ? AND owner_id = ? AND project_id = ? AND revision = ?`,
+    )
+    .run(
+      hashes.prose,
+      hashes.proseHash,
+      JSON.stringify(document),
+      hashes.documentHash,
+      JSON.stringify(nextRanges),
+      nextRevision,
+      stamp,
+      hashes.prose,
+      sectionId,
+      ownerId,
+      projectId,
+      input.expectedRevision,
+    );
+  if (result.changes !== 1) throw new SlateStaleWriteError(current.revision);
+  if (hashes.proseHash !== current.prose_hash) {
+    recordSource(db, {
+      ownerId,
+      projectId,
+      sectionId,
+      sourceRevision: nextRevision,
+      content: hashes.prose,
+      authority: "human",
+      kind: "edit",
+    });
+  }
+  touchProject(db, ownerId, projectId);
+  return sectionFromRow(sectionRow(db, ownerId, projectId, sectionId));
+}
+
+function assertWritableSection(row: SectionRow): void {
+  if (row.locked === 1) {
+    throw new SlateHttpErrorLocked();
+  }
+}
+
+class SlateHttpErrorLocked extends Error {
+  readonly status = 409;
+  readonly code = "locked";
+  readonly details = {};
+  constructor() {
+    super("This section is locked. Generation will not overwrite it.");
+  }
+}
+
+export function createProposal(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: {
+    sectionId: string;
+    action: SlateRevisionAction | "draft";
+    direction?: string;
+    scope?: SlateDirectionScope;
+  },
+): SlateProposalRecord {
+  const project = readProjectRow(db, ownerId, projectId);
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  assertWritableSection(section);
+  const pending = db
+    .prepare(
+      `SELECT id FROM proposals
+        WHERE owner_id = ? AND section_id = ? AND status = 'pending'`,
+    )
+    .get(ownerId, section.id);
+  if (pending) {
+    throw new SlateNotFoundError("Resolve the open proposal before another one.");
+  }
+  const scope = input.scope ?? requireScope(project.direction_scope);
+  const direction = input.direction?.trim() ?? section.direction;
+  const composed =
+    input.action === "draft"
+      ? composeDeterministicDraft({
+          title: section.title,
+          summary: section.summary,
+          premise: String(project.premise),
+          direction,
+          scope,
+        })
+      : composeDeterministicRevision({
+          action: requireAction(input.action),
+          originalText: section.prose,
+          direction,
+          scope,
+        });
+  const id = randomUUID();
+  const stamp = nowIso();
+  db.prepare(
+    `INSERT INTO proposals (
+      id, owner_id, project_id, section_id, action, direction, scope,
+      original_text, proposed_text, status, base_revision, provider, model,
+      content_hash, target_artifact, created_at, resolved_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(
+    id,
+    ownerId,
+    projectId,
+    section.id,
+    input.action,
+    direction,
+    scope,
+    section.prose,
+    composed.proposedText,
+    section.revision,
+    composed.provider,
+    composed.model,
+    composed.contentHash,
+    section.id,
+    stamp,
+  );
+  return mapProposal(
+    db.prepare(`SELECT * FROM proposals WHERE id = ?`).get(id) as Record<
+      string,
+      unknown
+    >,
+  );
+}
+
+function requireAction(value: string): SlateRevisionAction {
+  if (ACTIONS.has(value as SlateRevisionAction)) return value as SlateRevisionAction;
+  throw new SlateNotFoundError("Unknown revision action.");
+}
+
+export function resolveProposal(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  proposalId: string,
+  decision: "accept" | "reject",
+): SlateProjectRecord {
+  const proposal = db
+    .prepare(
+      `SELECT * FROM proposals WHERE id = ? AND owner_id = ? AND project_id = ?`,
+    )
+    .get(proposalId, ownerId, projectId) as Record<string, unknown> | undefined;
+  if (!proposal) throw new SlateNotFoundError("Proposal not found.");
+  if (String(proposal.status) !== "pending") {
+    return getProject(db, ownerId, projectId);
+  }
+  const section = sectionRow(db, ownerId, projectId, String(proposal.section_id));
+  const stamp = nowIso();
+  if (decision === "reject") {
+    db.prepare(
+      `UPDATE proposals SET status = 'rejected', resolved_at = ?
+        WHERE id = ? AND owner_id = ? AND status = 'pending'`,
+    ).run(stamp, proposalId, ownerId);
+    return getProject(db, ownerId, projectId);
+  }
+  if (section.revision !== Number(proposal.base_revision)) {
+    throw new SlateStaleWriteError(section.revision);
+  }
+  const proposed = String(proposal.proposed_text);
+  const ranges = transformSlateLockedRangesForTextEdit(
+    section.prose,
+    proposed,
+    parseRanges(section.locked_ranges_json),
+  );
+  const document = documentFromProse(
+    proposed,
+    JSON.parse(section.document_json) as SlateSectionDocumentV1,
+    section.id,
+  );
+  const hashes = hashSlateSectionDocument(document);
+  const nextRevision = section.revision + 1;
+  const saved = db
+    .prepare(
+      `UPDATE sections
+          SET prose = ?, prose_hash = ?, document_json = ?, document_hash = ?,
+              locked_ranges_json = ?, revision = ?, status = 'drafted', updated_at = ?
+        WHERE id = ? AND owner_id = ? AND revision = ?`,
+    )
+    .run(
+      hashes.prose,
+      hashes.proseHash,
+      JSON.stringify(document),
+      hashes.documentHash,
+      JSON.stringify(ranges),
+      nextRevision,
+      stamp,
+      section.id,
+      ownerId,
+      section.revision,
+    );
+  if (saved.changes !== 1) throw new SlateStaleWriteError(section.revision);
+  db.prepare(
+    `UPDATE proposals SET status = 'accepted', resolved_at = ?
+      WHERE id = ? AND owner_id = ?`,
+  ).run(stamp, proposalId, ownerId);
+  recordSource(db, {
+    ownerId,
+    projectId,
+    sectionId: section.id,
+    sourceRevision: nextRevision,
+    content: hashes.prose,
+    authority: "human",
+    kind: "accepted-proposal",
+  });
+  db.prepare(
+    `UPDATE projects SET phase = 'refine' WHERE id = ? AND owner_id = ? AND phase = 'draft'`,
+  ).run(projectId, ownerId);
+  touchProject(db, ownerId, projectId);
+  return getProject(db, ownerId, projectId);
+}
+
+export function addCharacter(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: { name: string; role?: string },
+): void {
+  readProjectRow(db, ownerId, projectId);
+  db.prepare(
+    `INSERT INTO characters (id, owner_id, project_id, name, role, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(randomUUID(), ownerId, projectId, input.name.trim(), input.role?.trim() ?? "", nowIso());
+}
+
+export function addThread(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  label: string,
+): void {
+  readProjectRow(db, ownerId, projectId);
+  db.prepare(
+    `INSERT INTO threads (id, owner_id, project_id, label, status, created_at)
+     VALUES (?, ?, ?, ?, 'unresolved', ?)`,
+  ).run(randomUUID(), ownerId, projectId, label.trim(), nowIso());
+}
+
+export function setDirectionScope(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  scope: SlateDirectionScope,
+): void {
+  readProjectRow(db, ownerId, projectId);
+  db.prepare(
+    `UPDATE projects SET direction_scope = ? WHERE id = ? AND owner_id = ?`,
+  ).run(scope, projectId, ownerId);
+}

@@ -1,0 +1,255 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { SLATE_CONTINUITY_CAPABILITY_VERSION, SLATE_LOCAL_OWNER_ID } from "@slate/shared";
+import { openSlateDatabase } from "./db.js";
+import { SlateHttpError } from "./errors.js";
+import {
+  addCharacter,
+  addThread,
+  createProject,
+  createProposal,
+  getProject,
+  listProjects,
+  resolveProposal,
+  saveSectionProse,
+  setDirectionScope,
+  updateShape,
+  type SlateProseMode,
+  type SlateSourceLane,
+} from "./store.js";
+
+const HOST = "127.0.0.1";
+const PORT = Number(process.env.SLATE_API_PORT ?? 3848);
+const MAX_BODY_BYTES = 2_000_000;
+
+function ownerId(request: IncomingMessage): string {
+  const header = request.headers["x-slate-owner"];
+  const value = Array.isArray(header) ? header[0] : header;
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : SLATE_LOCAL_OWNER_ID;
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > MAX_BODY_BYTES) {
+      throw new SlateHttpError(413, "body_too_large", "Request body is too large.");
+    }
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  } catch {
+    throw new SlateHttpError(400, "invalid_json", "Request body must be JSON.");
+  }
+}
+
+function send(response: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(payload),
+  });
+  response.end(payload);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  throw new SlateHttpError(400, "invalid_body", "Expected a JSON object.");
+}
+
+function databasePath(): string {
+  const configured = process.env.SLATE_DB_PATH;
+  if (configured) return configured;
+  const dir = path.resolve(process.cwd(), "data");
+  mkdirSync(dir, { recursive: true });
+  return path.join(dir, "slate.sqlite");
+}
+
+/** Loopback API for the local Slate desk. It does not listen on other interfaces. */
+export function startSlateApi(dbPath = databasePath()): Promise<void> {
+  const db = openSlateDatabase(dbPath);
+  const server = createServer((request, response) => {
+    void handle(request, response);
+  });
+
+  async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    try {
+      const url = new URL(request.url ?? "/", `http://${HOST}`);
+      const owner = ownerId(request);
+      const method = request.method ?? "GET";
+      if (method === "GET" && url.pathname === "/health") {
+        send(response, 200, {
+          ok: true,
+          product: "slate",
+          continuity: "deterministic-only",
+          continuityVersion: SLATE_CONTINUITY_CAPABILITY_VERSION,
+        });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/projects") {
+        send(response, 200, { projects: listProjects(db, owner) });
+        return;
+      }
+      if (method === "POST" && url.pathname === "/projects") {
+        const body = asRecord(await readJson(request));
+        const lane = body.lane === "import" ? "import" : "spark";
+        const project = createProject(db, owner, {
+          lane: lane as SlateSourceLane,
+          title: typeof body.title === "string" ? body.title : undefined,
+          sparkTemplate: typeof body.sparkTemplate === "string" ? body.sparkTemplate : "",
+          wildcardRoll: typeof body.wildcardRoll === "number" ? body.wildcardRoll : 0,
+          importedText: typeof body.importedText === "string" ? body.importedText : "",
+          proseMode: (body.proseMode as SlateProseMode) ?? "offline",
+        });
+        send(response, 201, { project });
+        return;
+      }
+      const projectMatch = url.pathname.match(/^\/projects\/([^/]+)$/);
+      if (projectMatch && method === "GET") {
+        send(response, 200, { project: getProject(db, owner, decodeURIComponent(projectMatch[1]!)) });
+        return;
+      }
+      if (projectMatch && method === "PATCH") {
+        const body = asRecord(await readJson(request));
+        const project = updateShape(db, owner, decodeURIComponent(projectMatch[1]!), {
+          premise: typeof body.premise === "string" ? body.premise : undefined,
+          title: typeof body.title === "string" ? body.title : undefined,
+          sections: Array.isArray(body.sections)
+            ? (body.sections as Array<{
+                id: string;
+                title?: string;
+                summary?: string;
+                locked?: boolean;
+                ordinal?: number;
+              }>)
+            : undefined,
+          approvePlan: body.approvePlan === true,
+        });
+        send(response, 200, { project });
+        return;
+      }
+      const saveMatch = url.pathname.match(/^\/projects\/([^/]+)\/sections\/([^/]+)$/);
+      if (saveMatch && method === "PUT") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.expectedRevision !== "number" || typeof body.prose !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "expectedRevision and prose are required.");
+        }
+        const section = saveSectionProse(
+          db,
+          owner,
+          decodeURIComponent(saveMatch[1]!),
+          decodeURIComponent(saveMatch[2]!),
+          {
+            expectedRevision: body.expectedRevision,
+            prose: body.prose,
+            lockedRanges: Array.isArray(body.lockedRanges)
+              ? (body.lockedRanges as never)
+              : undefined,
+          },
+        );
+        send(response, 200, { section });
+        return;
+      }
+      const proposalMatch = url.pathname.match(/^\/projects\/([^/]+)\/proposals$/);
+      if (proposalMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.sectionId !== "string" || typeof body.action !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "sectionId and action are required.");
+        }
+        const proposal = createProposal(db, owner, decodeURIComponent(proposalMatch[1]!), {
+          sectionId: body.sectionId,
+          action: body.action as never,
+          direction: typeof body.direction === "string" ? body.direction : undefined,
+          scope: typeof body.scope === "string" ? (body.scope as never) : undefined,
+        });
+        send(response, 201, { proposal });
+        return;
+      }
+      const resolveMatch = url.pathname.match(
+        /^\/projects\/([^/]+)\/proposals\/([^/]+)\/(accept|reject)$/,
+      );
+      if (resolveMatch && method === "POST") {
+        const project = resolveProposal(
+          db,
+          owner,
+          decodeURIComponent(resolveMatch[1]!),
+          decodeURIComponent(resolveMatch[2]!),
+          resolveMatch[3] as "accept" | "reject",
+        );
+        send(response, 200, { project });
+        return;
+      }
+      const characterMatch = url.pathname.match(/^\/projects\/([^/]+)\/characters$/);
+      if (characterMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.name !== "string" || body.name.trim().length === 0) {
+          throw new SlateHttpError(400, "invalid_body", "A character name is required.");
+        }
+        addCharacter(db, owner, decodeURIComponent(characterMatch[1]!), {
+          name: body.name,
+          role: typeof body.role === "string" ? body.role : "",
+        });
+        send(response, 201, { project: getProject(db, owner, decodeURIComponent(characterMatch[1]!)) });
+        return;
+      }
+      const threadMatch = url.pathname.match(/^\/projects\/([^/]+)\/threads$/);
+      if (threadMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.label !== "string" || body.label.trim().length === 0) {
+          throw new SlateHttpError(400, "invalid_body", "A thread label is required.");
+        }
+        addThread(db, owner, decodeURIComponent(threadMatch[1]!), body.label);
+        send(response, 201, { project: getProject(db, owner, decodeURIComponent(threadMatch[1]!)) });
+        return;
+      }
+      const scopeMatch = url.pathname.match(/^\/projects\/([^/]+)\/scope$/);
+      if (scopeMatch && method === "PUT") {
+        const body = asRecord(await readJson(request));
+        if (body.scope !== "beat" && body.scope !== "passage" && body.scope !== "scene") {
+          throw new SlateHttpError(400, "invalid_body", "Scope must be beat, passage, or scene.");
+        }
+        setDirectionScope(db, owner, decodeURIComponent(scopeMatch[1]!), body.scope);
+        send(response, 200, { project: getProject(db, owner, decodeURIComponent(scopeMatch[1]!)) });
+        return;
+      }
+      send(response, 404, { error: "not_found", message: "No such route." });
+    } catch (error) {
+      if (error instanceof SlateHttpError) {
+        send(response, error.status, {
+          error: error.code,
+          message: error.message,
+          ...error.details,
+        });
+        return;
+      }
+      const coded = error as { status?: number; code?: string; message?: string };
+      if (typeof coded.status === "number" && coded.code) {
+        send(response, coded.status, { error: coded.code, message: coded.message });
+        return;
+      }
+      console.error(error);
+      send(response, 500, { error: "internal", message: "The request failed." });
+    }
+  }
+
+  return new Promise<void>((resolve) => {
+    server.listen(PORT, HOST, () => {
+      console.log(`Slate API listening on http://${HOST}:${PORT}`);
+      resolve();
+    });
+  });
+}
+
+const isDirect = process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]));
+if (isDirect) {
+  void startSlateApi();
+}

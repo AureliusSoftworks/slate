@@ -1,0 +1,17 @@
+{
+  "name": "slate",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @slate/shared && npm run build -w @slate/api && npm run build -w @slate/web",
+    "test": "npm run build -w @slate/shared && npm run build -w @slate/api && node --test packages/shared/dist/*.test.js apps/api/dist/*.test.js",
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/start.mjs"
+  }
+}

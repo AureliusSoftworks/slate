@@ -1,0 +1,53 @@
+export {
+  SLATE_ADVISORY_MESSAGE_CAP,
+  SLATE_CONTEXT_TOKEN_BUDGET,
+  SLATE_CONTINUITY_CAPABILITY_VERSION,
+  SLATE_DETERMINISTIC_MODEL,
+  SLATE_DETERMINISTIC_PROVIDER,
+  SLATE_FULL_BOOK_PAGE_CHARACTERS,
+  SLATE_LOCAL_OWNER_ID,
+  SLATE_PROJECT_ARCHIVE_FORMAT,
+  SLATE_RECOVERY_DAILY_GENERATIONS,
+  SLATE_RECOVERY_FIVE_MINUTE_GENERATIONS,
+  SLATE_RECOVERY_HOURLY_GENERATIONS,
+  SLATE_RECOVERY_MONTHLY_GENERATIONS,
+  SLATE_RETURN_SESSION_HOURS,
+  SLATE_REVIEW_EXPORT_FORMAT,
+  SLATE_REVIEW_GUEST_CAP,
+  SLATE_REVIEW_READER_CAP,
+  SLATE_SCOPE_WORD_TARGETS,
+} from "./constants.js";
+export type { SlateDirectionScope } from "./constants.js";
+export { transformSlateLockedRangesForTextEdit } from "./locks.js";
+export type { SlateLockedRange } from "./locks.js";
+export { projectSlateSectionHierarchy } from "./hierarchy.js";
+export type {
+  SlateHierarchyProjection,
+  SlateHierarchySection,
+  SlateSectionKind,
+} from "./hierarchy.js";
+export { slateCanonicalJson, slateSha256 } from "./hash.js";
+export {
+  documentFromProse,
+  hashSlateSectionDocument,
+  slateSectionDocumentToPlainText,
+} from "./document.js";
+export type { SlateSectionDocumentV1, SlateSectionHashes } from "./document.js";
+export {
+  SLATE_IMPORTED_MANUSCRIPT_TITLE,
+  splitSlateImportedManuscript,
+} from "./importManuscript.js";
+export type { SlateImportedManuscriptSection } from "./importManuscript.js";
+export {
+  SLATE_WILDCARD_CATALOG,
+  resolveSlateSpark,
+  workingTitleFromSpark,
+} from "./wildcards.js";
+export type { SlateResolvedSpark, SlateWildcardName } from "./wildcards.js";
+export {
+  composeDeterministicDraft,
+  composeDeterministicRevision,
+  proposePremise,
+  proposeSpine,
+} from "./composer.js";
+export type { SlateProposalDraft, SlateRevisionAction } from "./composer.js";

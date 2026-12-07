@@ -1,2 +1,41 @@
-# slate
+# Slate
+
 The AI writes. The writer directs.
+
+Slate is a local-first prose desk for one operator. This repository is the first usable session: a project shelf, spark-or-import creation, a four-region cockpit, a drafted scene as a proposal, accept and reject, direct autosave, and reopen.
+
+Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
+
+Drafts and revisions in this session come from a local deterministic composer (`slate-deterministic-composer`). They stay proposals until you accept them. They are not a hosted prose model.
+
+## Run locally
+
+Requirements: Node.js 22.
+
+```bash
+npm install
+npm test
+npm run dev
+```
+
+Open [http://127.0.0.1:3847](http://127.0.0.1:3847). The API binds to `127.0.0.1:3848` only. The database is `data/slate.sqlite`. There is no telemetry.
+
+`npm start` serves a production build after `npm run build`.
+
+## First session
+
+1. Create a project from a spark (with optional `{WILDCARD}` reroll) or from imported text. Import replaces the spark. Confirm the working title.
+2. Shape the premise and scene plan, then approve the plan.
+3. Draft a scene. Preview the proposal. Accept or reject it.
+4. Edit the manuscript by hand. The desk shows Saving, then Saved. A stale save is rejected and the editor keeps your text.
+5. Leave and reopen. Structure, manuscript, locks, and revision state remain.
+6. A forced close can restore the last unsaved window from the browser draft journal.
+
+## Not in this session
+
+- Auxiliary-model extraction, reconciliation, or ONLINE escalation
+- Concern loop, shadow-generation rollback, and multi-book cohesion
+- Review Circle
+- Atmosphere scene cues or scene plates (the theme toggle is only a readable paper surface)
+- Mirror voice learning
+- `.slate` archives, DOCX export, and recovery generations
