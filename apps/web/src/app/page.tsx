@@ -439,8 +439,8 @@ function Desk({
         </div>
         <div className="top-actions">
           <span className={conflict ? "save-state conflict" : "save-state"}>{saveState}</span>
-          <button onClick={() => setShowMap((value) => !value)}>Story Map</button>
-          <button onClick={() => setShowInspector((value) => !value)}>Inspector</button>
+          <button className="mobile-only" onClick={() => setShowMap((value) => !value)}>Story Map</button>
+          <button className="mobile-only" onClick={() => setShowInspector((value) => !value)}>Inspector</button>
           <button onClick={() => setFocusMode((value) => !value)}>
             {focusMode ? "Exit focus" : "Focus"}
           </button>
@@ -489,7 +489,7 @@ function Desk({
           }`}
         >
           <aside className="map">
-            <div className="row">
+            <div className="row projections">
               {(["structure", "cast", "threads", "arcs", "timeline", "world"] as const).map((name) => (
                 <button key={name} onClick={() => setProjection(name)}>
                   {name}
@@ -656,8 +656,8 @@ function Desk({
                 placeholder="A direction, not a chat."
               />
             </label>
-            <div className="row">
-              <button type="button" disabled={!section || !project.planApproved && section?.kind !== "imported"} onClick={() => void propose("draft")}>
+            <div className="row actions">
+              <button className="primary" type="button" disabled={!section || !project.planApproved && section?.kind !== "imported"} onClick={() => void propose("draft")}>
                 Draft scene
               </button>
               {(["deepen", "condense", "rewrite", "reframe", "cut"] as const).map((action) => (
@@ -665,7 +665,7 @@ function Desk({
                   {action}
                 </button>
               ))}
-              <button className="primary" type="submit" disabled={!section}>
+              <button type="submit" disabled={!section}>
                 Send direction
               </button>
             </div>
@@ -705,21 +705,22 @@ function StructureMap({
   return (
     <div className="tree">
       {ordered.map((section, index) => (
-        <div key={section.id}>
+        <div className="node" data-kind={section.kind} key={section.id}>
           <button
             className={section.id === focusId ? "item active" : "item"}
             onClick={() => onFocus(section.id)}
           >
             <span className="kind">{section.kind}</span> {section.title}
           </button>
-          <div className="row">
-            <button type="button" onClick={() => void move(index, -1)}>
+          <div className="row quiet-row">
+            <button className="quiet" type="button" onClick={() => void move(index, -1)}>
               Up
             </button>
-            <button type="button" onClick={() => void move(index, 1)}>
+            <button className="quiet" type="button" onClick={() => void move(index, 1)}>
               Down
             </button>
             <button
+              className="quiet"
               type="button"
               onClick={() =>
                 void onReorder(
