@@ -77,9 +77,10 @@ APP="$STAGE/$APP_NAME.app"
 APP_ROOT="$APP/Contents/Resources/app"
 mkdir -p "$APP/Contents/MacOS" "$APP_ROOT/apps/api" "$APP_ROOT/packages/shared" "$APP_ROOT/packaging/feeds" "$APP_ROOT/node_modules/@slate"
 
-clang -Os -mmacosx-version-min=13.0 -arch "$(uname -m)" \
+clang -fobjc-arc -Os -mmacosx-version-min=13.0 -arch "$(uname -m)" \
+  -framework Cocoa -framework WebKit \
   -o "$APP/Contents/MacOS/$EXECUTABLE" \
-  "$ROOT/packaging/macos-launcher.c"
+  "$ROOT/packaging/macos-launcher.m"
 
 NODE_VERSION="$(node -p process.versions.node)"
 case "$(uname -m)" in
@@ -173,6 +174,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
   <key>SLATEChannel</key><string>$CHANNEL</string>
 </dict></plist>
 EOF

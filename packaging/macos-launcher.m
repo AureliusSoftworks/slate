@@ -1,3 +1,6 @@
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -15,14 +18,42 @@
 
 static pid_t api_pid = -1;
 static pid_t web_pid = -1;
-static volatile sig_atomic_t stopping = 0;
+static int log_fd = -1;
 
-static void on_signal(int sig) {
-  (void)sig;
-  stopping = 1;
+static const char *kSlatePageURL = "http://127.0.0.1:3847";
+
+static void stop_servers(void) {
   if (api_pid > 0) kill(api_pid, SIGTERM);
   if (web_pid > 0) kill(web_pid, SIGTERM);
+  for (int attempt = 0; attempt < 20; attempt++) {
+    int status = 0;
+    pid_t reaped = waitpid(-1, &status, WNOHANG);
+    if (reaped <= 0) break;
+  }
 }
+
+@interface SlateAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@property(nonatomic, strong) NSWindow *window;
+@property(nonatomic, copy) NSString *appTitle;
+@end
+
+@implementation SlateAppDelegate
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+  (void)notification;
+  stop_servers();
+  if (log_fd >= 0) {
+    close(log_fd);
+    log_fd = -1;
+  }
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+  (void)sender;
+  return YES;
+}
+
+@end
 
 static void trim(char *text) {
   size_t length = strlen(text);
@@ -97,8 +128,7 @@ static int port_open(int port) {
 }
 
 static int wait_port(int port) {
-  int attempt;
-  for (attempt = 0; attempt < 200; attempt++) {
+  for (int attempt = 0; attempt < 200; attempt++) {
     if (port_open(port)) return 0;
     usleep(100000);
   }
@@ -106,16 +136,59 @@ static int wait_port(int port) {
   return -1;
 }
 
-static pid_t start_child(const char *node, const char *cwd, const char *script, int log_fd) {
+static pid_t start_child(const char *node, const char *cwd, const char *script, int child_log) {
   pid_t pid = fork();
   if (pid != 0) return pid;
   if (chdir(cwd) != 0) _exit(127);
-  if (log_fd >= 0) {
-    dup2(log_fd, STDOUT_FILENO);
-    dup2(log_fd, STDERR_FILENO);
+  if (child_log >= 0) {
+    dup2(child_log, STDOUT_FILENO);
+    dup2(child_log, STDERR_FILENO);
   }
   execl(node, node, script, (char *)NULL);
   _exit(127);
+}
+
+static void present_slate_window(NSString *title) {
+  @autoreleasepool {
+    NSApplication *app = [NSApplication sharedApplication];
+    SlateAppDelegate *delegate = [SlateAppDelegate new];
+    delegate.appTitle = title;
+    [app setDelegate:delegate];
+    /* Regular policy puts this process in the Dock and keeps it the front app. */
+    [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+
+    NSMenu *menubar = [NSMenu new];
+    NSMenuItem *appItem = [NSMenuItem new];
+    [menubar addItem:appItem];
+    NSMenu *appMenu = [[NSMenu alloc] initWithTitle:title];
+    NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Quit %@", title]
+                                                    action:@selector(terminate:)
+                                             keyEquivalent:@"q"];
+    [appMenu addItem:quit];
+    [appItem setSubmenu:appMenu];
+    [app setMainMenu:menubar];
+
+    NSRect frame = NSMakeRect(0, 0, 1100, 760);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+    [window setTitle:title];
+    [window setDelegate:delegate];
+    [window setReleasedWhenClosed:NO];
+    [window center];
+    delegate.window = window;
+
+    WKWebView *webView = [[WKWebView alloc] initWithFrame:frame];
+    [webView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [window setContentView:webView];
+    NSURL *page = [NSURL URLWithString:[NSString stringWithUTF8String:kSlatePageURL]];
+    [webView loadRequest:[NSURLRequest requestWithURL:page]];
+
+    [window makeKeyAndOrderFront:nil];
+    [app activateIgnoringOtherApps:YES];
+    [app run];
+  }
 }
 
 int main(void) {
@@ -138,10 +211,6 @@ int main(void) {
   const char *home;
   const char *support_name;
   uint32_t size = sizeof(executable);
-  int log_fd = -1;
-  int api_done = 0;
-  int web_done = 0;
-  int code = 0;
 
   if (_NSGetExecutablePath(executable, &size) != 0 || realpath(executable, resolved) == NULL) return 1;
   if (parent_dir(resolved, macos_dir, sizeof(macos_dir)) != 0) return 1;
@@ -172,36 +241,18 @@ int main(void) {
   setenv("HOSTNAME", "127.0.0.1", 1);
   setenv("PORT", "3847", 1);
 
-  signal(SIGINT, on_signal);
-  signal(SIGTERM, on_signal);
+  /* Start the servers before AppKit. Forking after the GUI is unsafe. */
   log_fd = open(log_path, O_CREAT | O_WRONLY | O_APPEND, 0644);
   api_pid = start_child(node, app_root, "apps/api/dist/server.js", log_fd);
   web_pid = start_child(node, web_cwd, web_script, log_fd);
   if (api_pid < 0 || web_pid < 0) return 1;
   if (wait_port(3848) != 0 || wait_port(3847) != 0) {
-    on_signal(SIGTERM);
+    stop_servers();
     return 1;
   }
 
-  if (fork() == 0) {
-    execl("/usr/bin/open", "open", "http://127.0.0.1:3847", (char *)NULL);
-    _exit(0);
-  }
-
-  while (!api_done || !web_done) {
-    int status;
-    pid_t done = wait(&status);
-    if (done < 0) {
-      if (errno == EINTR) continue;
-      break;
-    }
-    if (done == api_pid) api_done = 1;
-    if (done == web_pid) web_done = 1;
-    if (!stopping && (done == api_pid || done == web_pid)) {
-      code = 1;
-      on_signal(SIGTERM);
-    }
-  }
+  present_slate_window([NSString stringWithUTF8String:support_name]);
+  stop_servers();
   if (log_fd >= 0) close(log_fd);
-  return code;
+  return 0;
 }
