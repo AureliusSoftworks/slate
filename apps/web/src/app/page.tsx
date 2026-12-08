@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
-  SLATE_SCOPE_WORD_TARGETS,
   resolveSlateSpark,
   workingTitleFromSpark,
   type SlateDirectionScope,
@@ -300,14 +299,8 @@ function Desk({
     project.sections.find((section) => section.kind === "scene" || section.kind === "imported")
       ?.id ?? project.sections[0]?.id ?? null,
   );
-  const [projection, setProjection] = useState<
-    "structure" | "cast" | "threads" | "arcs" | "timeline" | "world"
-  >("structure");
-  const [inspectorMode, setInspectorMode] = useState<"evidence" | "revision" | "history" | "character">("evidence");
   const [focusMode, setFocusMode] = useState(false);
   const [reading, setReading] = useState(false);
-  const [showMap, setShowMap] = useState(false);
-  const [showInspector, setShowInspector] = useState(false);
   const [theme, setTheme] = useState<Theme>("light");
   const [motion, setMotion] = useState<"full" | "reduce">("full");
   const [saveState, setSaveState] = useState("Saved");
@@ -350,10 +343,6 @@ function Desk({
       setError("The draft journal could not be read.");
     }
   }, [project.id, section?.id, section?.revision, section?.prose]);
-
-  useEffect(() => {
-    if (pending) setInspectorMode("revision");
-  }, [pending?.id]);
 
   async function saveProse(prose: string, expectedRevision: number) {
     if (!section) return;
@@ -439,8 +428,6 @@ function Desk({
         </div>
         <div className="top-actions">
           <span className={conflict ? "save-state conflict" : "save-state"}>{saveState}</span>
-          <button className="mobile-only" onClick={() => setShowMap((value) => !value)}>Story Map</button>
-          <button className="mobile-only" onClick={() => setShowInspector((value) => !value)}>Inspector</button>
           <button onClick={() => setFocusMode((value) => !value)}>
             {focusMode ? "Exit focus" : "Focus"}
           </button>
@@ -483,67 +470,26 @@ function Desk({
           </div>
         </div>
       ) : (
-        <div
-          className={`desk${focusMode ? " focus" : ""}${showMap ? " show-map" : ""}${
-            showInspector ? " show-inspector" : ""
-          }`}
-        >
-          <aside className="map">
-            <div className="row projections">
-              {(["structure", "cast", "threads", "arcs", "timeline", "world"] as const).map((name) => (
-                <button key={name} onClick={() => setProjection(name)}>
-                  {name}
-                </button>
-              ))}
-            </div>
-            {projection === "structure" ? (
-              <StructureMap
-                project={project}
-                focusId={focusId}
-                onFocus={(id) => {
-                  setFocusId(id);
-                  setShowMap(false);
-                }}
-                onReorder={async (sections) => {
-                  await patch({ sections });
-                }}
-              />
-            ) : null}
-            {projection === "cast" ? (
-              <CastProjection
-                project={project}
-                onAdd={async (name, role) => {
-                  const next = await api<{ project: Project }>(
-                    `/api/projects/${project.id}/characters`,
-                    { method: "POST", body: JSON.stringify({ name, role }) },
-                  );
-                  onChange(next.project);
-                  setInspectorMode("character");
-                }}
-                onSelect={() => setInspectorMode("character")}
-              />
-            ) : null}
-            {projection === "threads" ? (
-              <ThreadProjection
-                project={project}
-                onAdd={async (label) => {
-                  const next = await api<{ project: Project }>(
-                    `/api/projects/${project.id}/threads`,
-                    { method: "POST", body: JSON.stringify({ label }) },
-                  );
-                  onChange(next.project);
-                }}
-              />
-            ) : null}
-            {projection === "arcs" || projection === "timeline" || projection === "world" ? (
-              <p className="empty">
-                This projection stays empty until deterministic records exist for it.
-                No auxiliary extractor is running in this session.
-              </p>
-            ) : null}
-          </aside>
+        <div className={`desk${focusMode ? " focus" : ""}`}>
           <section className="canvas">
             <div className="manuscript">
+              <label>
+                Section
+                <select
+                  aria-label="Section"
+                  value={section?.id ?? ""}
+                  onChange={(event) => setFocusId(event.target.value)}
+                >
+                  {project.sections
+                    .slice()
+                    .sort((left, right) => left.ordinal - right.ordinal)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.kind} · {item.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
               {project.phase === "shape" ? (
                 <label>
                   Premise
@@ -595,81 +541,47 @@ function Desk({
                   ) : null}
                 </>
               ) : (
-                <p className="empty">Choose a section in the Story Map.</p>
+                <p className="empty">This project has no section yet.</p>
               )}
             </div>
           </section>
-          <aside className="inspector">
-            <Inspector
-              mode={inspectorMode}
-              onMode={setInspectorMode}
-              project={project}
-              section={section}
-              pending={pending ?? null}
-            />
-          </aside>
           <form
-            className="director"
+            className="composer"
             onSubmit={(event) => {
               event.preventDefault();
               void propose(section && section.prose.length > 0 ? "direct" : "draft");
             }}
           >
-            <div className="row">
-              <span>Direct</span>
-              <select
-                aria-label="Editable scope"
-                value={project.directionScope}
-                onChange={(event) => {
-                  const scope = event.target.value as SlateDirectionScope;
-                  void api(`/api/projects/${project.id}/scope`, {
-                    method: "PUT",
-                    body: JSON.stringify({ scope }),
-                  }).then((body) => onChange((body as { project: Project }).project));
-                }}
-              >
-                {(Object.keys(SLATE_SCOPE_WORD_TARGETS) as SlateDirectionScope[]).map((scope) => (
-                  <option key={scope} value={scope}>
-                    {scope} · {SLATE_SCOPE_WORD_TARGETS[scope]} words
-                  </option>
-                ))}
-              </select>
-              {!project.planApproved ? (
-                <button
-                  type="button"
-                  onClick={() => void patch({ premise, approvePlan: true })}
-                >
-                  Approve plan
-                </button>
-              ) : null}
-              {project.phase === "shape" ? (
-                <button type="button" onClick={() => void patch({ premise })}>
-                  Save premise
-                </button>
-              ) : null}
-            </div>
             <label>
-              Direction
-              <input
+              Composer
+              <textarea
                 value={direction}
                 onChange={(event) => setDirection(event.target.value)}
-                placeholder="A direction, not a chat."
+                placeholder="Write what should happen. This stays a proposal until you accept it."
               />
             </label>
             <div className="row actions">
-              <button className="primary" type="button" disabled={!section || !project.planApproved && section?.kind !== "imported"} onClick={() => void propose("draft")}>
-                Draft scene
-              </button>
-              {(["deepen", "condense", "rewrite", "reframe", "cut"] as const).map((action) => (
-                <button key={action} type="button" disabled={!section} onClick={() => void propose(action)}>
-                  {action}
+              {!project.planApproved ? (
+                <button type="button" onClick={() => void patch({ premise, approvePlan: true })}>
+                  Approve plan
                 </button>
-              ))}
-              <button type="submit" disabled={!section}>
-                Send direction
+              ) : null}
+              <button
+                className="primary"
+                type="submit"
+                disabled={!section || (!project.planApproved && section?.kind !== "imported")}
+              >
+                Draft scene
               </button>
             </div>
           </form>
+          <aside className="assistant">
+            <h2>Assistant</h2>
+            <p className="empty">
+              The assistant sits beside the page. It does not edit the manuscript.
+            </p>
+            <ProviderAccess />
+          </aside>
         </div>
       )}
     </main>
@@ -680,216 +592,94 @@ function draftKey(projectId: string, sectionId: string): string {
   return `${DRAFT_KEY}:${projectId}:${sectionId}`;
 }
 
-function StructureMap({
-  project,
-  focusId,
-  onFocus,
-  onReorder,
-}: {
-  project: Project;
-  focusId: string | null;
-  onFocus: (id: string) => void;
-  onReorder: (
-    sections: Array<{ id: string; ordinal: number; locked?: boolean }>,
-  ) => Promise<void>;
-}) {
-  const ordered = [...project.sections].sort((a, b) => a.ordinal - b.ordinal);
-  async function move(index: number, delta: number) {
-    const next = ordered.slice();
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return;
-    const [item] = next.splice(index, 1);
-    next.splice(target, 0, item!);
-    await onReorder(next.map((section, ordinal) => ({ id: section.id, ordinal })));
+interface ProviderStatus {
+  provider: "openai" | "anthropic";
+  apiKeyConfigured: boolean;
+  subscriptionSignedIn: boolean;
+}
+
+function ProviderAccess() {
+  const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function refresh() {
+    const body = await api<{ providers: ProviderStatus[] }>("/api/providers");
+    setProviders(body.providers);
   }
-  return (
-    <div className="tree">
-      {ordered.map((section, index) => (
-        <div className="node" data-kind={section.kind} key={section.id}>
-          <button
-            className={section.id === focusId ? "item active" : "item"}
-            onClick={() => onFocus(section.id)}
-          >
-            <span className="kind">{section.kind}</span> {section.title}
-          </button>
-          <div className="row quiet-row">
-            <button className="quiet" type="button" onClick={() => void move(index, -1)}>
-              Up
-            </button>
-            <button className="quiet" type="button" onClick={() => void move(index, 1)}>
-              Down
-            </button>
-            <button
-              className="quiet"
-              type="button"
-              onClick={() =>
-                void onReorder(
-                  ordered.map((item) => ({
-                    id: item.id,
-                    ordinal: item.ordinal,
-                    locked: item.id === section.id ? !item.locked : item.locked,
-                  })),
-                )
-              }
-            >
-              {section.locked ? "Unlock" : "Lock"}
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
-function CastProjection({
-  project,
-  onAdd,
-  onSelect,
-}: {
-  project: Project;
-  onAdd: (name: string, role: string) => Promise<void>;
-  onSelect: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("");
-  return (
-    <div className="form">
-      {project.characters.length === 0 ? <p className="empty">No cast yet.</p> : null}
-      {project.characters.map((character) => (
-        <button key={character.id} onClick={onSelect}>
-          {character.name}
-        </button>
-      ))}
-      <input value={name} placeholder="Name" onChange={(event) => setName(event.target.value)} />
-      <input value={role} placeholder="Role" onChange={(event) => setRole(event.target.value)} />
-      <button
-        type="button"
-        onClick={() => {
-          if (!name.trim()) return;
-          void onAdd(name, role);
-          setName("");
-          setRole("");
-        }}
-      >
-        Add character
-      </button>
-    </div>
-  );
-}
+  useEffect(() => {
+    refresh().catch((reason: Error) => setMessage(reason.message));
+  }, []);
 
-function ThreadProjection({
-  project,
-  onAdd,
-}: {
-  project: Project;
-  onAdd: (label: string) => Promise<void>;
-}) {
-  const [label, setLabel] = useState("");
-  return (
-    <div className="form">
-      {project.threads.length === 0 ? <p className="empty">No threads yet.</p> : null}
-      {project.threads.map((thread) => (
-        <p key={thread.id}>
-          {thread.label} · {thread.status}
-        </p>
-      ))}
-      <input value={label} placeholder="Thread" onChange={(event) => setLabel(event.target.value)} />
-      <button
-        type="button"
-        onClick={() => {
-          if (!label.trim()) return;
-          void onAdd(label);
-          setLabel("");
-        }}
-      >
-        Add thread
-      </button>
-    </div>
-  );
-}
+  async function save(provider: ProviderStatus["provider"], mode: "api_key" | "subscription") {
+    const secret = secrets[`${provider}:${mode}`] ?? "";
+    setMessage(null);
+    try {
+      const body = await api<{ providers: ProviderStatus[] }>(`/api/providers/${provider}`, {
+        method: "PUT",
+        body: JSON.stringify({ mode, secret }),
+      });
+      setProviders(body.providers);
+      setSecrets((current) => ({ ...current, [`${provider}:${mode}`]: "" }));
+      setMessage(mode === "api_key" ? "API key stored on this machine." : "Subscription sign-in stored on this machine.");
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "The credential was not stored.");
+    }
+  }
 
-function Inspector({
-  mode,
-  onMode,
-  project,
-  section,
-  pending,
-}: {
-  mode: "evidence" | "revision" | "history" | "character";
-  onMode: (mode: "evidence" | "revision" | "history" | "character") => void;
-  project: Project;
-  section: Section | null;
-  pending: Proposal | null;
-}) {
-  const sources = project.sources.filter((source) => source.sectionId === section?.id);
   return (
-    <div>
-      <div className="row">
-        <button type="button" onClick={() => onMode("evidence")}>Evidence</button>
-        <button type="button" onClick={() => onMode("revision")}>Revision</button>
-        <button type="button" onClick={() => onMode("history")}>History</button>
-        <button type="button" onClick={() => onMode("character")}>Character</button>
-      </div>
-      {mode === "evidence" ? (
-        <div>
-          <h2>Continuity evidence</h2>
-          <p className="empty">
-            Deterministic sources only. Auxiliary extraction is not running.
+    <div className="provider-access">
+      <h3>Provider access</h3>
+      <p className="empty">A model call waits until an API key or a subscription sign-in is stored. Neither is written into the book.</p>
+      {message ? <p className="empty">{message}</p> : null}
+      {(providers ?? []).map((provider) => (
+        <div key={provider.provider}>
+          <p>
+            <strong>{provider.provider}</strong>
+            <span className="empty">
+              {" "}
+              {provider.apiKeyConfigured ? "API key stored" : "No API key"}
+              {" · "}
+              {provider.subscriptionSignedIn ? "Signed in" : "Not signed in"}
+            </span>
           </p>
-          {sources.length === 0 ? <p className="empty">No settled prose yet.</p> : null}
-          {sources.map((source) => (
-            <p key={source.id}>
-              rev {source.sourceRevision} · {source.authority} · {source.kind}
-              <br />
-              <code>{source.contentHash}</code>
-            </p>
-          ))}
+          <label>
+            API key
+            <input
+              type="password"
+              autoComplete="off"
+              value={secrets[`${provider.provider}:api_key`] ?? ""}
+              onChange={(event) =>
+                setSecrets((current) => ({
+                  ...current,
+                  [`${provider.provider}:api_key`]: event.target.value,
+                }))
+              }
+            />
+          </label>
+          <button type="button" onClick={() => void save(provider.provider, "api_key")}>
+            Save API key
+          </button>
+          <label>
+            Subscription sign-in
+            <input
+              type="password"
+              autoComplete="off"
+              value={secrets[`${provider.provider}:subscription`] ?? ""}
+              onChange={(event) =>
+                setSecrets((current) => ({
+                  ...current,
+                  [`${provider.provider}:subscription`]: event.target.value,
+                }))
+              }
+            />
+          </label>
+          <button type="button" onClick={() => void save(provider.provider, "subscription")}>
+            Save sign-in
+          </button>
         </div>
-      ) : null}
-      {mode === "revision" ? (
-        <div>
-          <h2>Revision</h2>
-          {pending ? (
-            <p>
-              {pending.action} is waiting. Accepting it is the only way this proposal
-              becomes manuscript.
-            </p>
-          ) : (
-            <p className="empty">No open proposal.</p>
-          )}
-        </div>
-      ) : null}
-      {mode === "history" ? (
-        <div>
-          <h2>History</h2>
-          {project.proposals.map((proposal) => (
-            <p key={proposal.id}>
-              {proposal.action} · {proposal.status}
-            </p>
-          ))}
-          {section ? (
-            <p className="empty">
-              Section revision {section.revision}. Locks {section.lockedRanges.length}.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {mode === "character" ? (
-        <div>
-          <h2>Character</h2>
-          {project.characters.length === 0 ? (
-            <p className="empty">Add someone from Cast. This record is writer authority.</p>
-          ) : (
-            project.characters.map((character) => (
-              <p key={character.id}>
-                <strong>{character.name}</strong>
-                <br />
-                {character.role || "Role unset"}
-              </p>
-            ))
-          )}
-        </div>
-      ) : null}
+      ))}
     </div>
   );
 }

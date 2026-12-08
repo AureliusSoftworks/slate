@@ -95,6 +95,15 @@ export function openSlateDatabase(path: string): DatabaseSync {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS provider_secrets (
+      owner_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      secret TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (owner_id, provider, mode)
+    );
+
     CREATE TABLE IF NOT EXISTS threads (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,

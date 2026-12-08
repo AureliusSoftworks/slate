@@ -26,6 +26,19 @@ export type {
   SlateHierarchySection,
   SlateSectionKind,
 } from "./hierarchy.js";
+export {
+  SLATE_MODEL_PROVIDERS,
+  SLATE_PROVIDER_ACCESS_MODES,
+  SlateProviderAccessError,
+  assertSlateProviderAccess,
+  isSlateModelProvider,
+  redactSlateSecrets,
+} from "./providerAccess.js";
+export type {
+  SlateModelProvider,
+  SlateProviderAccess,
+  SlateProviderAccessMode,
+} from "./providerAccess.js";
 export { slateCanonicalJson, slateSha256 } from "./hash.js";
 export {
   documentFromProse,

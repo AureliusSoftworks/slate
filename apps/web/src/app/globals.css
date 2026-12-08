@@ -92,20 +92,27 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
 
 .desk {
   flex: 1; display: grid;
-  grid-template-columns: 16.5rem minmax(0, 1fr) 17.5rem;
+  grid-template-columns: minmax(0, 1fr) 18.5rem;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
 }
 .desk.focus { grid-template-columns: minmax(0, 1fr); }
-.desk.focus .map, .desk.focus .inspector, .desk.focus .director { display: none; }
-.map, .inspector {
-  overflow: auto; padding: 0.9rem 0.85rem 1.4rem;
-  border-right: 1px solid var(--line); background: var(--chrome);
+.desk.focus .assistant { display: none; }
+.assistant {
+  grid-column: 2; grid-row: 1 / span 2;
+  overflow: auto; padding: 1rem 0.9rem 1.4rem;
+  border-left: 1px solid var(--line); background: var(--chrome);
 }
-.inspector { border-right: 0; border-left: 1px solid var(--line); }
-.inspector h2, .map h2 { font-family: var(--text); font-weight: 500; font-size: 1.15rem; }
-.inspector code { display: block; overflow-wrap: anywhere; font-size: 0.72rem; color: var(--muted); }
-.projections button { font-size: 0.78rem; letter-spacing: 0.04em; text-transform: lowercase; color: var(--muted); }
+.assistant h2, .assistant h3 { font-family: var(--text); font-weight: 500; }
+.assistant h2 { font-size: 1.2rem; margin: 0 0 0.4rem; }
+.assistant h3 { font-size: 1rem; margin: 0.8rem 0 0.3rem; }
+.provider-access { display: grid; gap: 0.45rem; }
+.composer {
+  grid-column: 1; grid-row: 2;
+  border-top: 1px solid var(--line); padding: 0.75rem 1.1rem 0.9rem;
+  background: var(--chrome); display: grid; gap: 0.55rem;
+}
+.composer textarea { min-height: 4.5rem; font-family: var(--ui); font-size: 0.95rem; }
 .canvas { overflow: auto; padding: 2.4rem 7vw 3rem; background: var(--paper); }
 .manuscript {
   max-width: 38rem; margin: 0 auto; font-family: var(--text);
@@ -119,12 +126,7 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   border-left: 3px solid var(--accent); font-family: var(--text);
 }
 .proposal h3 { margin: 0 0 0.45rem; font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
-.director {
-  grid-column: 1 / -1; border-top: 1px solid var(--line); padding: 0.75rem 1.1rem 0.9rem;
-  background: var(--chrome); display: grid; gap: 0.55rem;
-}
-.director .actions { padding-top: 0.15rem; }
-.director .actions button:not(.primary) { border-color: var(--line); color: var(--ink); }
+.composer .actions button:not(.primary) { border-color: var(--line); color: var(--ink); }
 .tree .node[data-kind="chapter"] { margin-left: 0.7rem; }
 .tree .node[data-kind="scene"] { margin-left: 1.4rem; }
 .tree button.item {
@@ -143,10 +145,7 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   .mobile-only { display: inline-flex; }
   .topbar { flex-wrap: wrap; align-items: flex-start; }
   .brand { flex: 1 1 100%; }
-  .desk { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-  .map, .inspector {
-    display: none; position: fixed; inset: 3.4rem 0 0 0; z-index: 3; border: 0;
-  }
-  .desk.show-map .map, .desk.show-inspector .inspector { display: block; }
+  .desk { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto auto; }
+  .assistant { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
   .canvas { padding: 1.4rem 1.1rem 2rem; }
 }

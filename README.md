@@ -2,7 +2,9 @@
 
 The AI writes. The writer directs.
 
-Slate is a local-first prose desk for one operator. This repository is the first usable session: a project shelf, spark-or-import creation, a four-region cockpit, a drafted scene as a proposal, accept and reject, direct autosave, and reopen.
+Slate is a local-first prose desk for one operator. This repository is the first usable session: a project shelf of cards, spark-or-import creation, a desk with a canvas, a composer under it, and an assistant beside it, a drafted scene as a proposal, accept and reject, direct autosave, and reopen.
+
+Provider access is local. An OpenAI or Anthropic API key, or a subscription sign-in, is stored in SQLite and is required before any remote model call. This slice still does not call a model. The deterministic composer stays local. Secrets are not returned by the API and cannot be saved into the manuscript or a proposal.
 
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
 

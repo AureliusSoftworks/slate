@@ -11,9 +11,14 @@ import {
   splitSlateImportedManuscript,
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
+  assertSlateProviderAccess,
   composeDeterministicDraft,
   composeDeterministicRevision,
+  redactSlateSecrets,
   type SlateDirectionScope,
+  type SlateModelProvider,
+  type SlateProviderAccess,
+  type SlateProviderAccessMode,
   type SlateLockedRange,
   type SlateRevisionAction,
   type SlateSectionDocumentV1,
@@ -633,6 +638,7 @@ export function saveSectionProse(
   input: { expectedRevision: number; prose: string; lockedRanges?: SlateLockedRange[] },
 ): SlateSectionRecord {
   const current = sectionRow(db, ownerId, projectId, sectionId);
+  assertTextOmitsProviderSecrets(db, ownerId, input.prose, "manuscript");
   if (current.revision !== input.expectedRevision) {
     throw new SlateStaleWriteError(current.revision);
   }
@@ -718,6 +724,7 @@ export function createProposal(
 ): SlateProposalRecord {
   const project = readProjectRow(db, ownerId, projectId);
   const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  assertTextOmitsProviderSecrets(db, ownerId, input.direction ?? "", "composer");
   assertWritableSection(section);
   const pending = db
     .prepare(
@@ -888,6 +895,104 @@ export function addThread(
     `INSERT INTO threads (id, owner_id, project_id, label, status, created_at)
      VALUES (?, ?, ?, ?, 'unresolved', ?)`,
   ).run(randomUUID(), ownerId, projectId, label.trim(), nowIso());
+}
+
+const PROVIDER_MODES = new Set<SlateProviderAccessMode>(["api_key", "subscription"]);
+
+function storedProviderSecrets(db: DatabaseSync, ownerId: string): string[] {
+  const rows = db
+    .prepare(`SELECT secret FROM provider_secrets WHERE owner_id = ?`)
+    .all(ownerId) as Array<{ secret: string }>;
+  return rows.map((row) => row.secret);
+}
+
+function assertTextOmitsProviderSecrets(
+  db: DatabaseSync,
+  ownerId: string,
+  text: string,
+  surface: string,
+): void {
+  const leaked = storedProviderSecrets(db, ownerId).find(
+    (secret) => secret.length > 0 && text.includes(secret),
+  );
+  if (leaked) {
+    throw new SlateHttpError(
+      400,
+      "secret_in_manuscript",
+      `A stored provider secret cannot be written into the ${surface}.`,
+    );
+  }
+}
+
+/** Status only. The stored key and subscription session are not returned. */
+export function listProviderAccess(db: DatabaseSync, ownerId: string): SlateProviderAccess[] {
+  const rows = db
+    .prepare(`SELECT provider, mode FROM provider_secrets WHERE owner_id = ?`)
+    .all(ownerId) as Array<{ provider: string; mode: string }>;
+  return (["openai", "anthropic"] as const).map((provider) => ({
+    provider,
+    apiKeyConfigured: rows.some((row) => row.provider === provider && row.mode === "api_key"),
+    subscriptionSignedIn: rows.some(
+      (row) => row.provider === provider && row.mode === "subscription",
+    ),
+  }));
+}
+
+export function saveProviderSecret(
+  db: DatabaseSync,
+  ownerId: string,
+  provider: SlateModelProvider,
+  mode: SlateProviderAccessMode,
+  secret: string,
+): SlateProviderAccess[] {
+  const trimmed = secret.trim();
+  if (!PROVIDER_MODES.has(mode) || trimmed.length < 12) {
+    throw new SlateHttpError(400, "invalid_secret", "That credential is too short to store.");
+  }
+  db.prepare(
+    `INSERT INTO provider_secrets (owner_id, provider, mode, secret, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(owner_id, provider, mode) DO UPDATE SET secret = excluded.secret, updated_at = excluded.updated_at`,
+  ).run(ownerId, provider, mode, trimmed, nowIso());
+  return listProviderAccess(db, ownerId);
+}
+
+export function clearProviderSecret(
+  db: DatabaseSync,
+  ownerId: string,
+  provider: SlateModelProvider,
+  mode: SlateProviderAccessMode,
+): SlateProviderAccess[] {
+  db.prepare(
+    `DELETE FROM provider_secrets WHERE owner_id = ? AND provider = ? AND mode = ?`,
+  ).run(ownerId, provider, mode);
+  return listProviderAccess(db, ownerId);
+}
+
+/**
+ * Gate for a future remote model call. This does not contact the provider.
+ * The deterministic composer stays local and does not use this gate.
+ */
+export function prepareRemoteModelCall(
+  db: DatabaseSync,
+  ownerId: string,
+  provider: SlateModelProvider,
+): void {
+  const access = listProviderAccess(db, ownerId).find((item) => item.provider === provider);
+  if (!access) {
+    throw new SlateHttpError(400, "invalid_provider", "Unknown provider.");
+  }
+  try {
+    assertSlateProviderAccess(access);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Provider access is required.";
+    throw new SlateHttpError(403, "provider_access_required", message);
+  }
+}
+
+/** Redacts stored secrets from an export or transcript string. */
+export function redactOwnedSecrets(db: DatabaseSync, ownerId: string, text: string): string {
+  return redactSlateSecrets(text, storedProviderSecrets(db, ownerId));
 }
 
 export function setDirectionScope(

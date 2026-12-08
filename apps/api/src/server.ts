@@ -1,17 +1,25 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { SLATE_CONTINUITY_CAPABILITY_VERSION, SLATE_LOCAL_OWNER_ID } from "@slate/shared";
+import {
+  SLATE_CONTINUITY_CAPABILITY_VERSION,
+  SLATE_LOCAL_OWNER_ID,
+  isSlateModelProvider,
+} from "@slate/shared";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
   addCharacter,
   addThread,
+  clearProviderSecret,
   createProject,
   createProposal,
   getProject,
   listProjects,
+  listProviderAccess,
+  prepareRemoteModelCall,
   resolveProposal,
+  saveProviderSecret,
   saveSectionProse,
   setDirectionScope,
   updateShape,
@@ -94,6 +102,46 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           continuityVersion: SLATE_CONTINUITY_CAPABILITY_VERSION,
         });
         return;
+      }
+      if (method === "GET" && url.pathname === "/providers") {
+        send(response, 200, { providers: listProviderAccess(db, owner) });
+        return;
+      }
+      const providerMatch = url.pathname.match(/^\/providers\/([^/]+)$/);
+      if (providerMatch) {
+        const provider = decodeURIComponent(providerMatch[1]!);
+        if (!isSlateModelProvider(provider)) {
+          throw new SlateHttpError(400, "invalid_provider", "Unknown provider.");
+        }
+        if (method === "PUT") {
+          const body = asRecord(await readJson(request));
+          const mode = body.mode === "subscription" ? "subscription" : "api_key";
+          const secret = typeof body.secret === "string" ? body.secret : "";
+          send(response, 200, {
+            providers: saveProviderSecret(db, owner, provider, mode, secret),
+          });
+          return;
+        }
+        if (method === "DELETE") {
+          const mode = url.searchParams.get("mode") === "subscription" ? "subscription" : "api_key";
+          send(response, 200, {
+            providers: clearProviderSecret(db, owner, provider, mode),
+          });
+          return;
+        }
+      }
+      const modelCall = url.pathname.match(/^\/providers\/([^/]+)\/complete$/);
+      if (modelCall && method === "POST") {
+        const provider = decodeURIComponent(modelCall[1]!);
+        if (!isSlateModelProvider(provider)) {
+          throw new SlateHttpError(400, "invalid_provider", "Unknown provider.");
+        }
+        prepareRemoteModelCall(db, owner, provider);
+        throw new SlateHttpError(
+          409,
+          "model_not_wired",
+          "Access is stored. This slice does not call a model.",
+        );
       }
       if (method === "GET" && url.pathname === "/projects") {
         send(response, 200, { projects: listProjects(db, owner) });
