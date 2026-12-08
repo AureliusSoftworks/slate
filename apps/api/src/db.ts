@@ -112,6 +112,30 @@ export function openSlateDatabase(path: string): DatabaseSync {
       PRIMARY KEY (owner_id, project_id, name)
     );
 
+    CREATE TABLE IF NOT EXISTS workflow_commands (
+      owner_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (owner_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS shelf_sessions (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      collapsed INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS shelf_messages (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS voice_settings (
       owner_id TEXT PRIMARY KEY,
       enabled INTEGER NOT NULL

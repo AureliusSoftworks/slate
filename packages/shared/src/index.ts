@@ -78,6 +78,8 @@ export {
 } from "./signIn.js";
 export type { SlateDeviceSignIn } from "./signIn.js";
 export { projectSlateContractMap, slateFileDataBlock } from "./contracts.js";
+export { answerSlateShelfChat } from "./shelfChat.js";
+export type { SlateShelfProject, SlateWorkflowCommand } from "./shelfChat.js";
 export {
   SLATE_APP_VERSION,
   SLATE_RELEASE_APPS,

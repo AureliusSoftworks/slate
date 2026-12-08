@@ -160,13 +160,16 @@ export default function HomePage() {
         {error ? <p className="error">{error}</p> : null}
         {projects === null ? <p className="empty">Loading the shelf…</p> : null}
         {projects?.length === 0 ? <p className="empty">No projects yet.</p> : null}
-        <div className="cards">
-          {projects?.map((card) => (
-            <button key={card.id} className="card" onClick={() => openProject(card.id)}>
-              <strong>{card.title}</strong>
-              <span>{card.phase}</span>
-            </button>
-          ))}
+        <div className="shelf-grid">
+          <div className="cards">
+            {projects?.map((card) => (
+              <button key={card.id} className="card" onClick={() => openProject(card.id)}>
+                <strong>{card.title}</strong>
+                <span>{card.phase}</span>
+              </button>
+            ))}
+          </div>
+          <ShelfChat projects={projects ?? []} />
         </div>
         {creating ? (
           <CreateForm
@@ -186,6 +189,114 @@ export default function HomePage() {
         )}
       </section>
     </main>
+  );
+}
+
+function ShelfChat({ projects }: { projects: ShelfCard[] }) {
+  const [sessions, setSessions] = useState<
+    Array<{ id: string; title: string; collapsed: boolean; messages: Array<{ role: string; text: string }> }>
+  >([]);
+  const [commands, setCommands] = useState<Array<{ name: string; body: string }>>([]);
+  const [draft, setDraft] = useState("");
+  const [commandName, setCommandName] = useState("");
+  const [commandBody, setCommandBody] = useState("");
+
+  async function load() {
+    const [sessionBody, commandBody] = await Promise.all([
+      api<{ sessions: typeof sessions }>("/api/shelf/sessions"),
+      api<{ commands: Array<{ name: string; body: string }> }>("/api/workflow"),
+    ]);
+    setSessions(sessionBody.sessions);
+    setCommands(commandBody.commands);
+  }
+
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, []);
+
+  async function startSession() {
+    const body = await api<{ session: (typeof sessions)[number] }>("/api/shelf/sessions", { method: "POST" });
+    setSessions((current) => [body.session, ...current]);
+  }
+
+  async function collapse(id: string, collapsed: boolean) {
+    const body = await api<{ sessions: typeof sessions }>(`/api/shelf/sessions/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ collapsed }),
+    });
+    setSessions(body.sessions);
+  }
+
+  async function send(sessionId: string) {
+    const message = draft.trim();
+    if (!message) return;
+    const body = await api<{ session: (typeof sessions)[number] }>(
+      `/api/shelf/sessions/${sessionId}/messages`,
+      { method: "POST", body: JSON.stringify({ message }) },
+    );
+    setDraft("");
+    setSessions((current) => current.map((item) => (item.id === sessionId ? body.session : item)));
+  }
+
+  async function saveCommand(event: FormEvent) {
+    event.preventDefault();
+    await api("/api/workflow", {
+      method: "PUT",
+      body: JSON.stringify({ name: commandName, body: commandBody }),
+    });
+    setCommandName("");
+    setCommandBody("");
+    await load();
+  }
+
+  return (
+    <aside className="shelf-chat" aria-label="Projects chat">
+      <div className="row">
+        <h2>Projects chat</h2>
+        <button type="button" onClick={() => void startSession()}>New session</button>
+      </div>
+      <p className="empty">Ephemeral. Nothing here is written into a manuscript.</p>
+      {sessions.map((session) => (
+        <section key={session.id} className="shelf-session">
+          <button type="button" onClick={() => void collapse(session.id, !session.collapsed)}>
+            {session.collapsed ? "Expand" : "Collapse"} {session.title}
+          </button>
+          {session.collapsed ? null : (
+            <>
+              {session.messages.map((message, index) => (
+                <p key={`${session.id}-${index}`} className={message.role === "chat" ? "empty" : ""}>
+                  {message.text}
+                </p>
+              ))}
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void send(session.id);
+                }}
+              >
+                <input
+                  aria-label="Shelf message"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder="Ask about a project, or /rain"
+                />
+                <button type="submit">Send</button>
+              </form>
+            </>
+          )}
+        </section>
+      ))}
+      <h3>Workflow commands</h3>
+      {commands.map((command) => (
+        <p key={command.name} className="empty">/{command.name} — {command.body}</p>
+      ))}
+      <form onSubmit={(event) => void saveCommand(event)}>
+        <input aria-label="Command name" value={commandName} onChange={(event) => setCommandName(event.target.value)} placeholder="rain" />
+        <input aria-label="Command text" value={commandBody} onChange={(event) => setCommandBody(event.target.value)} placeholder="Short sentences and wet light." />
+        <button type="submit">Save command</button>
+      </form>
+      <p className="empty">{projects.length} projects on the shelf.</p>
+    </aside>
   );
 }
 

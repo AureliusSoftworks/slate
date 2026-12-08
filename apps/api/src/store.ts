@@ -12,6 +12,7 @@ import {
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
   authorSlateComposer,
+  answerSlateShelfChat,
   followSlatePage,
   SLATE_VOICE_LOCAL_NOTE,
   SLATE_VOICE_SAMPLE_LIMIT,
@@ -29,6 +30,7 @@ import {
   type SlateContractFile,
   type SlateContractMap,
   type SlateVoiceSample,
+  type SlateWorkflowCommand,
   type SlateProofPermission,
   type SlateProofreading,
   type SlateDirectionScope,
@@ -1339,6 +1341,114 @@ function rememberVoiceSample(
   for (const row of extra.slice(SLATE_VOICE_SAMPLE_LIMIT)) {
     db.prepare(`DELETE FROM voice_samples WHERE id = ?`).run(row.id);
   }
+}
+
+export function listWorkflowCommands(db: DatabaseSync, ownerId: string): SlateWorkflowCommand[] {
+  const rows = db
+    .prepare(`SELECT name, body FROM workflow_commands WHERE owner_id = ? ORDER BY name`)
+    .all(ownerId) as Array<{ name: string; body: string }>;
+  return rows;
+}
+
+export function saveWorkflowCommand(
+  db: DatabaseSync,
+  ownerId: string,
+  command: SlateWorkflowCommand,
+): SlateWorkflowCommand {
+  const name = command.name.trim().toLowerCase().replace(/^\//, "");
+  const body = command.body.trim();
+  if (!/^[a-z][a-z0-9-]{0,40}$/.test(name) || name === "workflow") {
+    throw new SlateHttpError(400, "invalid_command", "A workflow command needs a short name other than workflow.");
+  }
+  if (!body) throw new SlateHttpError(400, "invalid_command", "A workflow command needs text.");
+  db.prepare(
+    `INSERT INTO workflow_commands (owner_id, name, body, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(owner_id, name) DO UPDATE SET body = excluded.body`,
+  ).run(ownerId, name, body, nowIso());
+  return { name, body };
+}
+
+export interface SlateShelfSession {
+  id: string;
+  title: string;
+  collapsed: boolean;
+  messages: Array<{ role: "writer" | "chat"; text: string }>;
+}
+
+export function listShelfSessions(db: DatabaseSync, ownerId: string): SlateShelfSession[] {
+  const sessions = db
+    .prepare(
+      `SELECT id, title, collapsed FROM shelf_sessions WHERE owner_id = ? ORDER BY created_at DESC`,
+    )
+    .all(ownerId) as Array<{ id: string; title: string; collapsed: number }>;
+  return sessions.map((session) => ({
+    id: session.id,
+    title: session.title,
+    collapsed: session.collapsed === 1,
+    messages: (
+      db
+        .prepare(
+          `SELECT role, text FROM shelf_messages WHERE session_id = ? ORDER BY rowid ASC`,
+        )
+        .all(session.id) as Array<{ role: string; text: string }>
+    ).map((message) => ({
+      role: message.role === "chat" ? "chat" : "writer",
+      text: message.text,
+    })),
+  }));
+}
+
+export function createShelfSession(db: DatabaseSync, ownerId: string): SlateShelfSession {
+  const id = randomUUID();
+  const count = (
+    db.prepare(`SELECT COUNT(*) AS n FROM shelf_sessions WHERE owner_id = ?`).get(ownerId) as {
+      n: number;
+    }
+  ).n;
+  db.prepare(
+    `INSERT INTO shelf_sessions (id, owner_id, title, collapsed, created_at) VALUES (?, ?, ?, 0, ?)`,
+  ).run(id, ownerId, `Session ${count + 1}`, nowIso());
+  return { id, title: `Session ${count + 1}`, collapsed: false, messages: [] };
+}
+
+export function setShelfSessionCollapsed(
+  db: DatabaseSync,
+  ownerId: string,
+  sessionId: string,
+  collapsed: boolean,
+): void {
+  const result = db
+    .prepare(`UPDATE shelf_sessions SET collapsed = ? WHERE id = ? AND owner_id = ?`)
+    .run(collapsed ? 1 : 0, sessionId, ownerId);
+  if (result.changes !== 1) throw new SlateHttpError(404, "missing_session", "That shelf session is gone.");
+}
+
+export function talkOnShelf(
+  db: DatabaseSync,
+  ownerId: string,
+  sessionId: string,
+  message: string,
+): SlateShelfSession {
+  const session = db
+    .prepare(`SELECT id, title FROM shelf_sessions WHERE id = ? AND owner_id = ?`)
+    .get(sessionId, ownerId) as { id: string; title: string } | undefined;
+  if (!session) throw new SlateHttpError(404, "missing_session", "That shelf session is gone.");
+  const text = message.trim();
+  if (!text) throw new SlateHttpError(400, "invalid_body", "The shelf chat needs a message.");
+  const stamp = nowIso();
+  db.prepare(
+    `INSERT INTO shelf_messages (id, session_id, role, text, created_at) VALUES (?, ?, 'writer', ?, ?)`,
+  ).run(randomUUID(), sessionId, text, stamp);
+  const cards = listProjects(db, ownerId);
+  const reply = answerSlateShelfChat(text, cards, listWorkflowCommands(db, ownerId));
+  db.prepare(
+    `INSERT INTO shelf_messages (id, session_id, role, text, created_at) VALUES (?, ?, 'chat', ?, ?)`,
+  ).run(randomUUID(), sessionId, reply, stamp);
+  if (text.length <= 48) {
+    db.prepare(`UPDATE shelf_sessions SET title = ? WHERE id = ?`).run(text, sessionId);
+  }
+  return listShelfSessions(db, ownerId).find((item) => item.id === sessionId)!;
 }
 
 export function setDirectionScope(

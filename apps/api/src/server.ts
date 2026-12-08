@@ -33,6 +33,12 @@ import {
   projectContracts,
   setVoiceEnabled,
   voiceStatus,
+  createShelfSession,
+  listShelfSessions,
+  listWorkflowCommands,
+  saveWorkflowCommand,
+  setShelfSessionCollapsed,
+  talkOnShelf,
   saveContractFact,
   saveContractFile,
   recordExternalSubscription,
@@ -306,6 +312,47 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           "model_not_wired",
           "Access is stored. This slice does not call a model.",
         );
+      }
+      if (method === "GET" && url.pathname === "/workflow") {
+        send(response, 200, { commands: listWorkflowCommands(db, owner) });
+        return;
+      }
+      if (method === "PUT" && url.pathname === "/workflow") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.name !== "string" || typeof body.body !== "string") {
+          throw new SlateHttpError(400, "invalid_command", "A workflow command needs a name and text.");
+        }
+        send(response, 200, { command: saveWorkflowCommand(db, owner, { name: body.name, body: body.body }) });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/shelf/sessions") {
+        send(response, 200, { sessions: listShelfSessions(db, owner) });
+        return;
+      }
+      if (method === "POST" && url.pathname === "/shelf/sessions") {
+        send(response, 201, { session: createShelfSession(db, owner) });
+        return;
+      }
+      const shelfSession = url.pathname.match(/^\/shelf\/sessions\/([^/]+)$/);
+      if (shelfSession && method === "PATCH") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.collapsed !== "boolean") {
+          throw new SlateHttpError(400, "invalid_body", "Say whether the session is collapsed.");
+        }
+        setShelfSessionCollapsed(db, owner, decodeURIComponent(shelfSession[1]!), body.collapsed);
+        send(response, 200, { sessions: listShelfSessions(db, owner) });
+        return;
+      }
+      const shelfTalk = url.pathname.match(/^\/shelf\/sessions\/([^/]+)\/messages$/);
+      if (shelfTalk && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.message !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "The shelf chat needs a message.");
+        }
+        send(response, 200, {
+          session: talkOnShelf(db, owner, decodeURIComponent(shelfTalk[1]!), body.message),
+        });
+        return;
       }
       if (method === "GET" && url.pathname === "/projects") {
         send(response, 200, { projects: listProjects(db, owner) });

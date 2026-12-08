@@ -69,7 +69,11 @@ a { color: inherit; }
 .save-state { color: var(--ok); font-size: 0.82rem; letter-spacing: 0.04em; text-transform: uppercase; }
 .save-state.conflict { color: var(--danger); }
 
-.shelf { max-width: 40rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
+.shelf { max-width: 64rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
+.shelf-grid { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(18rem, 24rem); gap: 1.5rem; align-items: start; }
+.shelf-chat { border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.8rem; display: grid; gap: 0.45rem; }
+.shelf-chat h2, .shelf-chat h3 { font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; margin: 0; }
+.shelf-session { display: grid; gap: 0.35rem; }
 .shelf h1 { font-family: var(--text); font-weight: 500; font-size: 2.6rem; margin: 0 0 0.4rem; }
 .lede { color: var(--muted); margin: 0; max-width: 36rem; line-height: 1.45; }
 .cards { display: grid; gap: 0.6rem; margin-top: 1.75rem; }
