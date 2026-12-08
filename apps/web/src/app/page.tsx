@@ -1147,8 +1147,34 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
           {voice.sampleCount} samples · {voice.projectCount} projects · vector store {voice.vectorStore ? "yes" : "no"}
         </p>
       ) : null}
+      <Updates />
       <ProviderAccess />
     </div>
+  );
+}
+
+function Updates() {
+  const [status, setStatus] = useState<string>("Updates stay on this app.");
+  async function check() {
+    const body = await api<{
+      app: { appName: string; channel: string };
+      version: string;
+      offer: { available: boolean; version?: string; reason?: string };
+      notarizationGap: string;
+    }>("/api/updates");
+    if (body.offer.available) {
+      setStatus(`${body.app.appName} ${body.version} can update to ${body.offer.version}. ${body.notarizationGap}`);
+      return;
+    }
+    const reason = body.offer.reason === "other_app" ? "That feed belongs to the other app." : "This app is current.";
+    setStatus(`${body.app.appName} ${body.version}. ${reason} ${body.notarizationGap}`);
+  }
+  return (
+    <section>
+      <h2>Updates</h2>
+      <p className="empty">{status}</p>
+      <button type="button" onClick={() => void check()}>Check for updates</button>
+    </section>
   );
 }
 

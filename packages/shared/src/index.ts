@@ -79,6 +79,14 @@ export {
 export type { SlateDeviceSignIn } from "./signIn.js";
 export { projectSlateContractMap, slateFileDataBlock } from "./contracts.js";
 export {
+  SLATE_APP_VERSION,
+  SLATE_RELEASE_APPS,
+  compareSlateVersions,
+  slateReleaseChannel,
+  slateUpdateOffer,
+} from "./release.js";
+export type { SlateReleaseChannel, SlateUpdateOffer } from "./release.js";
+export {
   SLATE_VOICE_LOCAL_NOTE,
   SLATE_VOICE_SAMPLE_LIMIT,
   SLATE_VOICE_VECTOR_STORE,

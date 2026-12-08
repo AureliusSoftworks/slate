@@ -10,6 +10,10 @@ import {
   parseSlateProofDefault,
   slateLoginStatusSignedIn,
   slateSubscriptionSignIn,
+  SLATE_APP_VERSION,
+  SLATE_RELEASE_APPS,
+  slateReleaseChannel,
+  slateUpdateOffer,
 } from "@slate/shared";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
@@ -187,6 +191,32 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           toml = "";
         }
         send(response, 200, { defaultPermission: parseSlateProofDefault(toml) });
+        return;
+      }
+      if (url.pathname === "/updates" && method === "GET") {
+        const installed = slateReleaseChannel(process.env.SLATE_CHANNEL);
+        const app = SLATE_RELEASE_APPS[installed];
+        const feedPath = path.resolve(process.cwd(), "packaging", "feeds", app.feedName);
+        const feed = JSON.parse(readFileSync(feedPath, "utf8")) as {
+          channel?: string;
+          version?: string;
+          notes?: string;
+        };
+        const offer = slateUpdateOffer({
+          installed,
+          feedChannel: slateReleaseChannel(feed.channel),
+          installedVersion: SLATE_APP_VERSION,
+          feedVersion: typeof feed.version === "string" ? feed.version : "0.0.0",
+        });
+        send(response, 200, {
+          app,
+          version: SLATE_APP_VERSION,
+          offer,
+          notes: typeof feed.notes === "string" ? feed.notes : "",
+          notarized: false,
+          notarizationGap:
+            "This build was packaged without a Mac, so the DMG is not signed or notarized.",
+        });
         return;
       }
       if (url.pathname === "/voice" && method === "GET") {
