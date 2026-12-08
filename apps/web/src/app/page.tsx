@@ -306,6 +306,8 @@ function Desk({
   const [saveState, setSaveState] = useState("Saved");
   const [conflict, setConflict] = useState<string | null>(null);
   const [direction, setDirection] = useState("");
+  const [question, setQuestion] = useState<{ prompt: string; choices: string[] } | null>(null);
+  const [openAnswer, setOpenAnswer] = useState("");
   const [premise, setPremise] = useState(project.premise);
   const [error, setError] = useState<string | null>(null);
   const [recovered, setRecovered] = useState<string | null>(null);
@@ -385,23 +387,28 @@ function Desk({
     onChange(next.project);
   }
 
-  async function propose(action: string) {
+  async function authorWrite(composer: string) {
     if (!section) return;
     setError(null);
     try {
-      await api(`/api/projects/${project.id}/proposals`, {
+      const body = await api<{
+        result: { kind: "prose"; prose: string } | { kind: "question"; question: { prompt: string; choices: string[] } };
+        project: Project;
+      }>(`/api/projects/${project.id}/author`, {
         method: "POST",
-        body: JSON.stringify({
-          sectionId: section.id,
-          action,
-          direction,
-          scope: project.directionScope,
-        }),
+        body: JSON.stringify({ sectionId: section.id, composer }),
       });
-      const next = await api<{ project: Project }>(`/api/projects/${project.id}`);
-      onChange(next.project);
+      onChange(body.project);
+      if (body.result.kind === "question") {
+        setQuestion(body.result.question);
+        return;
+      }
+      setQuestion(null);
+      setOpenAnswer("");
+      setDirection("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "The proposal failed.");
+      setQuestion(null);
+      setError(reason instanceof Error ? reason.message : "The Author could not write.");
     }
   }
 
@@ -524,6 +531,29 @@ function Desk({
                     }}
                     onSave={(prose) => saveProse(prose, section.revision)}
                   />
+                  {question ? (
+                    <div className="proposal" role="group" aria-label="Author question">
+                      <h3>Author question</h3>
+                      <p>{question.prompt}</p>
+                      <div className="row">
+                        {question.choices.map((choice) => (
+                          <button key={choice} type="button" onClick={() => void authorWrite(choice)}>
+                            {choice}
+                          </button>
+                        ))}
+                      </div>
+                      <label>
+                        Or decide in your own words
+                        <input
+                          value={openAnswer}
+                          onChange={(event) => setOpenAnswer(event.target.value)}
+                        />
+                      </label>
+                      <button type="button" onClick={() => void authorWrite(openAnswer)}>
+                        Use this answer
+                      </button>
+                    </div>
+                  ) : null}
                   {pending ? (
                     <div className="proposal">
                       <h3>Proposal · {pending.action}</h3>
@@ -549,7 +579,7 @@ function Desk({
             className="composer"
             onSubmit={(event) => {
               event.preventDefault();
-              void propose(section && section.prose.length > 0 ? "direct" : "draft");
+              void authorWrite(direction);
             }}
           >
             <label>
@@ -557,7 +587,7 @@ function Desk({
               <textarea
                 value={direction}
                 onChange={(event) => setDirection(event.target.value)}
-                placeholder="Write what should happen. This stays a proposal until you accept it."
+                placeholder="Brain-dump the scene. {PLACE} and the other tokens apply when this is written onto the canvas."
               />
             </label>
             <div className="row actions">
@@ -571,7 +601,7 @@ function Desk({
                 type="submit"
                 disabled={!section || (!project.planApproved && section?.kind !== "imported")}
               >
-                Draft scene
+                Write
               </button>
             </div>
           </form>

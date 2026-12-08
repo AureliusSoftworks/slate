@@ -57,6 +57,8 @@ export {
   workingTitleFromSpark,
 } from "./wildcards.js";
 export type { SlateResolvedSpark, SlateWildcardName } from "./wildcards.js";
+export { authorSlateComposer } from "./author.js";
+export type { SlateAuthorQuestion, SlateAuthorResult } from "./author.js";
 export {
   composeDeterministicDraft,
   composeDeterministicRevision,

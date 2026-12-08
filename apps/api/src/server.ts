@@ -11,6 +11,7 @@ import { SlateHttpError } from "./errors.js";
 import {
   addCharacter,
   addThread,
+  authorFromComposer,
   clearProviderSecret,
   createProject,
   createProposal,
@@ -205,6 +206,19 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           },
         );
         send(response, 200, { section });
+        return;
+      }
+      const authorMatch = url.pathname.match(/^\/projects\/([^/]+)\/author$/);
+      if (authorMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.sectionId !== "string" || typeof body.composer !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "Author needs a section and composer text.");
+        }
+        const authored = authorFromComposer(db, owner, decodeURIComponent(authorMatch[1]!), {
+          sectionId: body.sectionId,
+          composer: body.composer,
+        });
+        send(response, 200, authored);
         return;
       }
       const proposalMatch = url.pathname.match(/^\/projects\/([^/]+)\/proposals$/);

@@ -1,0 +1,77 @@
+import { SLATE_WILDCARD_CATALOG, resolveSlateSpark } from "./wildcards.js";
+
+export interface SlateAuthorQuestion {
+  prompt: string;
+  /** Closed choices. The writer can also answer in their own words. */
+  choices: string[];
+}
+
+export type SlateAuthorResult =
+  | { kind: "prose"; prose: string }
+  | { kind: "question"; question: SlateAuthorQuestion };
+
+const UNKNOWN_TOKEN = /\{([A-Z][A-Z0-9_]*)\}/g;
+
+function closed(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/**
+ * Turns a composer brain-dump into canvas prose.
+ * Known `{TOKENS}` resolve here, after submit. Ambiguity stays a question
+ * instead of a guessed paragraph. This does not call a model.
+ */
+export function authorSlateComposer(composer: string, roll = 0): SlateAuthorResult {
+  const trimmed = composer.trim();
+  if (!trimmed) {
+    return {
+      kind: "question",
+      question: {
+        prompt: "The composer is empty. What should the Author write?",
+        choices: [],
+      },
+    };
+  }
+
+  const unknown = [...trimmed.matchAll(UNKNOWN_TOKEN)].find(
+    (match) => !(match[1]! in SLATE_WILDCARD_CATALOG),
+  );
+  if (unknown) {
+    return {
+      kind: "question",
+      question: {
+        prompt: `What should {${unknown[1]}} stand for in this passage?`,
+        choices: [],
+      },
+    };
+  }
+
+  const alternatives = trimmed.match(/^(.+?)\s+or\s+(.+?)\.?$/iu);
+  if (
+    alternatives &&
+    alternatives[1]!.trim().length > 0 &&
+    alternatives[1]!.trim().length <= 80 &&
+    alternatives[2]!.trim().length > 0 &&
+    alternatives[2]!.trim().length <= 80
+  ) {
+    return {
+      kind: "question",
+      question: {
+        prompt: "Which direction should the Author follow?",
+        choices: [alternatives[1]!.trim(), alternatives[2]!.trim()],
+      },
+    };
+  }
+
+  if (trimmed.endsWith("?")) {
+    return {
+      kind: "question",
+      question: { prompt: trimmed, choices: [] },
+    };
+  }
+
+  const resolved = resolveSlateSpark(trimmed, roll).resolved;
+  return { kind: "prose", prose: closed(resolved) };
+}

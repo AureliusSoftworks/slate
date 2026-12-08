@@ -11,10 +11,12 @@ import {
   splitSlateImportedManuscript,
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
+  authorSlateComposer,
   assertSlateProviderAccess,
   composeDeterministicDraft,
   composeDeterministicRevision,
   redactSlateSecrets,
+  type SlateAuthorResult,
   type SlateDirectionScope,
   type SlateModelProvider,
   type SlateProviderAccess,
@@ -967,6 +969,41 @@ export function clearProviderSecret(
     `DELETE FROM provider_secrets WHERE owner_id = ? AND provider = ? AND mode = ?`,
   ).run(ownerId, provider, mode);
   return listProviderAccess(db, ownerId);
+}
+
+/**
+ * Composer submit for the Author. A missing key or sign-in fails here.
+ * The text is not sent to a model, and the deterministic drafter is not used.
+ */
+export function authorFromComposer(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: { sectionId: string; composer: string },
+): { result: SlateAuthorResult; project: SlateProjectRecord } {
+  const ready = listProviderAccess(db, ownerId).some(
+    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
+  );
+  if (!ready) {
+    throw new SlateHttpError(
+      403,
+      "provider_access_required",
+      "Store an API key or sign in before the Author can write. No model was called.",
+    );
+  }
+  assertTextOmitsProviderSecrets(db, ownerId, input.composer, "composer");
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  const result = authorSlateComposer(input.composer, 0);
+  if (result.kind === "question") {
+    return { result, project: getProject(db, ownerId, projectId) };
+  }
+  const existing = section.prose.trim();
+  const prose = existing ? `${existing}\n\n${result.prose}` : result.prose;
+  saveSectionProse(db, ownerId, projectId, section.id, {
+    expectedRevision: section.revision,
+    prose,
+  });
+  return { result, project: getProject(db, ownerId, projectId) };
 }
 
 /**

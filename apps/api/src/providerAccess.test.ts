@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
+  authorFromComposer,
   createProject,
   createProposal,
   getProject,
@@ -78,5 +79,46 @@ describe("provider access storage", () => {
       JSON.stringify(getProject(db, "author-a", project.id)) + SECRET,
     );
     assert.equal(exported.includes(SECRET), false);
+  });
+
+  it("fails the Author in the open when no provider is stored, and writes resolved prose when one is", () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    assert.throws(
+      () =>
+        authorFromComposer(db, "author-a", project.id, {
+          sectionId: scene.id,
+          composer: "She set {OBJECT} down",
+        }),
+      (error: unknown) =>
+        error instanceof SlateHttpError && error.code === "provider_access_required",
+    );
+    assert.equal(
+      getProject(db, "author-a", project.id).sections.find((section) => section.id === scene.id)?.prose,
+      scene.prose,
+    );
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const written = authorFromComposer(db, "author-a", project.id, {
+      sectionId: scene.id,
+      composer: "She set {OBJECT} down",
+    });
+    assert.equal(written.result.kind, "prose");
+    const prose = written.project.sections.find((section) => section.id === scene.id)?.prose ?? "";
+    assert.match(prose, /She set a brass key down\./);
+    assert.equal(prose.includes("holds still long enough"), false);
+    const asked = authorFromComposer(db, "author-a", project.id, {
+      sectionId: scene.id,
+      composer: "the harbor or the station",
+    });
+    assert.equal(asked.result.kind, "question");
+    assert.equal(
+      asked.project.sections.find((section) => section.id === scene.id)?.revision,
+      written.project.sections.find((section) => section.id === scene.id)?.revision,
+    );
   });
 });

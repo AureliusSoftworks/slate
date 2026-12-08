@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { resolveSlateSpark } from "@slate/shared";
 
 const AUTOSAVE_MS = 500;
 
@@ -34,7 +35,13 @@ export function ManuscriptEditor({
     },
     onUpdate: ({ editor: current }) => {
       if (applying.current) return;
-      const next = htmlToProse(current.getHTML());
+      const typed = htmlToProse(current.getHTML());
+      const next = resolveSlateSpark(typed, 0).resolved;
+      if (next !== typed) {
+        applying.current = true;
+        current.commands.setContent(proseToHtml(next), { emitUpdate: false });
+        applying.current = false;
+      }
       onDraft(next);
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => onSave(next), AUTOSAVE_MS);
