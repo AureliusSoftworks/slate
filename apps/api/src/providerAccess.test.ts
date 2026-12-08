@@ -23,20 +23,18 @@ describe("provider access storage", () => {
   it("stores a key and a subscription without returning either", () => {
     const db = openSlateDatabase(":memory:");
     const saved = saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
-    const signedIn = saveProviderSecret(
-      db,
-      "author-a",
-      "anthropic",
-      "subscription",
-      "session-token-value-1",
+    assert.throws(
+      () => saveProviderSecret(db, "author-a", "anthropic", "subscription", "session-token-value-1"),
+      (error: unknown) => error instanceof SlateHttpError && error.code === "subscription_paste_rejected",
     );
-    const encoded = JSON.stringify({ saved, signedIn, projects: listProviderAccess(db, "author-a") });
+    const encoded = JSON.stringify({ saved, projects: listProviderAccess(db, "author-a") });
     assert.equal(encoded.includes(SECRET), false);
     assert.equal(encoded.includes("session-token-value-1"), false);
     assert.equal(saved.find((item) => item.provider === "openai")?.apiKeyConfigured, true);
     assert.equal(
-      signedIn.find((item) => item.provider === "anthropic")?.subscriptionSignedIn,
-      true,
+      listProviderAccess(db, "author-a").find((item) => item.provider === "anthropic")
+        ?.subscriptionSignedIn,
+      false,
     );
   });
 

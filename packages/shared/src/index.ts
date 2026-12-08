@@ -71,6 +71,12 @@ export {
   interpretSlateAssistant,
 } from "./assistant.js";
 export type { SlateAssistantIntent } from "./assistant.js";
+export {
+  parseSlateDeviceSignIn,
+  slateLoginStatusSignedIn,
+  slateSubscriptionSignIn,
+} from "./signIn.js";
+export type { SlateDeviceSignIn } from "./signIn.js";
 export { authorSlateComposer } from "./author.js";
 export type { SlateAuthorQuestion, SlateAuthorResult } from "./author.js";
 export {

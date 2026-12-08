@@ -766,6 +766,7 @@ function ProviderAccess() {
           secrets={secrets}
           onSecret={(key, value) => setSecrets((current) => ({ ...current, [key]: value }))}
           onSave={(mode) => void save(provider.provider, mode)}
+          onProviders={setProviders}
         />
       ))}
     </div>
@@ -778,18 +779,78 @@ function InputSuggestion({ value }: { value: string }) {
   return <p className="empty">Suggestion: {suggestion}</p>;
 }
 
+function SignInButton({
+  provider,
+  onProviders,
+}: {
+  provider: "openai" | "anthropic";
+  onProviders: (providers: ProviderStatus[]) => void;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [userCode, setUserCode] = useState<string | null>(null);
+
+  async function start() {
+    setNote(null);
+    const body = await api<{
+      started: boolean;
+      signedIn?: boolean;
+      message?: string;
+      url?: string;
+      userCode?: string;
+      providers: ProviderStatus[];
+    }>(`/api/providers/${provider}/sign-in`, { method: "POST", body: "{}" });
+    onProviders(body.providers);
+    setNote(body.message ?? (body.started ? "Finish sign-in in the browser. No token is pasted here." : null));
+    setUrl(body.url ?? null);
+    setUserCode(body.userCode ?? null);
+  }
+
+  async function check() {
+    const body = await api<{
+      signedIn: boolean;
+      message: string;
+      providers: ProviderStatus[];
+    }>(`/api/providers/${provider}/sign-in`);
+    onProviders(body.providers);
+    setNote(body.message);
+  }
+
+  return (
+    <div>
+      <button type="button" onClick={() => void start()}>
+        Sign in
+      </button>
+      {url ? (
+        <p className="empty">
+          <a href={url} target="_blank" rel="noreferrer">{url}</a>
+          {userCode ? ` · code ${userCode}` : ""}
+        </p>
+      ) : null}
+      {note ? <p className="empty">{note}</p> : null}
+      {url ? (
+        <button type="button" onClick={() => void check()}>
+          Check sign-in
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function ProviderRow({
   provider,
   reveal,
   secrets,
   onSecret,
   onSave,
+  onProviders,
 }: {
   provider: ProviderStatus;
   reveal: boolean;
   secrets: Record<string, string>;
   onSecret: (key: string, value: string) => void;
   onSave: (mode: "api_key" | "subscription") => void;
+  onProviders: (providers: ProviderStatus[]) => void;
 }) {
   if (!reveal) return null;
   return (
@@ -817,18 +878,7 @@ function ProviderRow({
           <button type="button" onClick={() => onSave("api_key")}>
             Save API key
           </button>
-          <label>
-            Subscription sign-in
-            <input
-              type="password"
-              autoComplete="off"
-              value={secrets[`${provider.provider}:subscription`] ?? ""}
-              onChange={(event) => onSecret(`${provider.provider}:subscription`, event.target.value)}
-            />
-          </label>
-          <button type="button" onClick={() => onSave("subscription")}>
-            Save sign-in
-          </button>
+          <SignInButton provider={provider.provider} onProviders={onProviders} />
         </>
     </div>
   );

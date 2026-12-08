@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -5,7 +6,10 @@ import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
   SLATE_LOCAL_OWNER_ID,
   isSlateModelProvider,
+  parseSlateDeviceSignIn,
   parseSlateProofDefault,
+  slateLoginStatusSignedIn,
+  slateSubscriptionSignIn,
 } from "@slate/shared";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
@@ -22,6 +26,7 @@ import {
   listProjects,
   listProviderAccess,
   prepareRemoteModelCall,
+  recordExternalSubscription,
   proofreadSectionSelection,
   resolveProposal,
   saveProviderSecret,
@@ -33,6 +38,67 @@ import {
 } from "./store.js";
 
 const HOST = "127.0.0.1";
+let openaiSignIn: ChildProcess | null = null;
+
+function readCommand(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+    });
+    child.on("error", () => resolve(""));
+    child.on("close", () => resolve(text));
+  });
+}
+
+function startOpenAiDeviceSignIn(): Promise<
+  { started: true; url: string; userCode: string } | { started: false; message: string }
+> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn("codex", ["login", "--device-auth"], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch {
+      resolve({
+        started: false,
+        message: "OpenAI sign-in cannot be completed from this local app yet.",
+      });
+      return;
+    }
+    let text = "";
+    const finish = (result: { started: true; url: string; userCode: string } | { started: false; message: string }) => {
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({
+        started: false,
+        message: "OpenAI sign-in did not start, so no token was stored.",
+      });
+    }, 8_000);
+    const onData = (chunk: Buffer) => {
+      text += chunk.toString();
+      const parsed = parseSlateDeviceSignIn(text);
+      if (!parsed) return;
+      clearTimeout(timer);
+      openaiSignIn = child;
+      finish({ started: true, url: parsed.url, userCode: parsed.userCode });
+    };
+    child.stdout?.on("data", onData);
+    child.stderr?.on("data", onData);
+    child.on("error", () => {
+      clearTimeout(timer);
+      finish({
+        started: false,
+        message: "OpenAI sign-in cannot be completed from this local app yet.",
+      });
+    });
+  });
+}
 const PORT = Number(process.env.SLATE_API_PORT ?? 3848);
 const MAX_BODY_BYTES = 2_000_000;
 
@@ -120,6 +186,42 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
       }
       if (method === "GET" && url.pathname === "/providers") {
         send(response, 200, { providers: listProviderAccess(db, owner) });
+        return;
+      }
+      const signInMatch = url.pathname.match(/^\/providers\/([^/]+)\/sign-in$/);
+      if (signInMatch && (method === "POST" || method === "GET")) {
+        const provider = decodeURIComponent(signInMatch[1]!);
+        if (!isSlateModelProvider(provider)) {
+          throw new SlateHttpError(400, "invalid_provider", "Unknown provider.");
+        }
+        const plan = slateSubscriptionSignIn(provider);
+        if (!plan.available) {
+          send(response, 200, {
+            started: false,
+            signedIn: false,
+            message: plan.message,
+            providers: listProviderAccess(db, owner),
+          });
+          return;
+        }
+        if (method === "GET") {
+          const status = await readCommand("codex", ["login", "status"]);
+          const signedIn = slateLoginStatusSignedIn(status);
+          const providers = signedIn
+            ? recordExternalSubscription(db, owner, provider)
+            : listProviderAccess(db, owner);
+          send(response, 200, {
+            started: false,
+            signedIn,
+            message: signedIn
+              ? "Signed in with the provider. No pasted token was stored."
+              : "Sign-in is not finished yet.",
+            providers,
+          });
+          return;
+        }
+        const started = await startOpenAiDeviceSignIn();
+        send(response, 200, { ...started, providers: listProviderAccess(db, owner) });
         return;
       }
       const providerMatch = url.pathname.match(/^\/providers\/([^/]+)$/);

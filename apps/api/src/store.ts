@@ -952,6 +952,13 @@ export function saveProviderSecret(
   mode: SlateProviderAccessMode,
   secret: string,
 ): SlateProviderAccess[] {
+  if (mode === "subscription") {
+    throw new SlateHttpError(
+      400,
+      "subscription_paste_rejected",
+      "Subscription sign-in does not accept a pasted token. Use Sign in.",
+    );
+  }
   const trimmed = secret.trim();
   if (!PROVIDER_MODES.has(mode) || trimmed.length < 12) {
     throw new SlateHttpError(400, "invalid_secret", "That credential is too short to store.");
@@ -961,6 +968,20 @@ export function saveProviderSecret(
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(owner_id, provider, mode) DO UPDATE SET secret = excluded.secret, updated_at = excluded.updated_at`,
   ).run(ownerId, provider, mode, trimmed, nowIso());
+  return listProviderAccess(db, ownerId);
+}
+
+/** Records that a real provider login finished. The value is not a pasted token. */
+export function recordExternalSubscription(
+  db: DatabaseSync,
+  ownerId: string,
+  provider: SlateModelProvider,
+): SlateProviderAccess[] {
+  db.prepare(
+    `INSERT INTO provider_secrets (owner_id, provider, mode, secret, updated_at)
+     VALUES (?, ?, 'subscription', 'external-subscription', ?)
+     ON CONFLICT(owner_id, provider, mode) DO UPDATE SET secret = excluded.secret, updated_at = excluded.updated_at`,
+  ).run(ownerId, provider, nowIso());
   return listProviderAccess(db, ownerId);
 }
 
