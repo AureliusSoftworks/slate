@@ -65,6 +65,12 @@ export {
   slateInputSuggestion,
 } from "./proofreader.js";
 export type { SlateProofPermission, SlateProofreading } from "./proofreader.js";
+export {
+  SLATE_ASSISTANT_PAUSE_MS,
+  followSlatePage,
+  interpretSlateAssistant,
+} from "./assistant.js";
+export type { SlateAssistantIntent } from "./assistant.js";
 export { authorSlateComposer } from "./author.js";
 export type { SlateAuthorQuestion, SlateAuthorResult } from "./author.js";
 export {

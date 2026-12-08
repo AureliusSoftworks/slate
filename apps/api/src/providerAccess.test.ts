@@ -4,6 +4,7 @@ import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
   allowProofreading,
+  assistantTurn,
   authorFromComposer,
   createProject,
   createProposal,
@@ -166,5 +167,36 @@ describe("provider access storage", () => {
       allowed.sections.find((item) => item.id === scene.id)?.prose ?? "",
       /She lost the key/,
     );
+  });
+
+  it("lets the assistant ask and remember without editing the manuscript", () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose: "She lost teh key.",
+    });
+    const followed = assistantTurn(db, "author-a", project.id, {
+      sectionId: scene.id,
+      message: "Where are we?",
+      selection: "teh key",
+      previousReply: "",
+    });
+    assert.match(followed.reply, /teh key/);
+    assert.equal(followed.showKeys, false);
+    const remembered = assistantTurn(db, "author-a", project.id, {
+      sectionId: scene.id,
+      message: "Save that to memory",
+      selection: "",
+      previousReply: followed.reply,
+    });
+    assert.equal(remembered.rules.length, 1);
+    const after = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id);
+    assert.equal(after?.prose, "She lost teh key.");
   });
 });

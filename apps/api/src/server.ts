@@ -13,6 +13,7 @@ import {
   addCharacter,
   addThread,
   allowProofreading,
+  assistantTurn,
   authorFromComposer,
   clearProviderSecret,
   createProject,
@@ -219,6 +220,20 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           },
         );
         send(response, 200, { section });
+        return;
+      }
+      const assistantMatch = url.pathname.match(/^\/projects\/([^/]+)\/assistant$/);
+      if (assistantMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.sectionId !== "string" || typeof body.message !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "The assistant needs a section and a message.");
+        }
+        send(response, 200, assistantTurn(db, owner, decodeURIComponent(assistantMatch[1]!), {
+          sectionId: body.sectionId,
+          message: body.message,
+          selection: typeof body.selection === "string" ? body.selection : "",
+          previousReply: typeof body.previousReply === "string" ? body.previousReply : "",
+        }));
         return;
       }
       const proofMatch = url.pathname.match(/^\/projects\/([^/]+)\/proofread$/);

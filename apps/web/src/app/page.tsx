@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
+  SLATE_ASSISTANT_PAUSE_MS,
   resolveSlateSpark,
   slateInputSuggestion,
   workingTitleFromSpark,
@@ -705,13 +706,7 @@ function Desk({
               </button>
             </div>
           </form>
-          <aside className="assistant">
-            <h2>Assistant</h2>
-            <p className="empty">
-              The assistant sits beside the page. It does not edit the manuscript.
-            </p>
-            <ProviderAccess />
-          </aside>
+          <AssistantPanel projectId={project.id} section={section} />
         </div>
       )}
     </main>
@@ -767,6 +762,7 @@ function ProviderAccess() {
         <ProviderRow
           key={provider.provider}
           provider={provider}
+          reveal
           secrets={secrets}
           onSecret={(key, value) => setSecrets((current) => ({ ...current, [key]: value }))}
           onSave={(mode) => void save(provider.provider, mode)}
@@ -784,16 +780,18 @@ function InputSuggestion({ value }: { value: string }) {
 
 function ProviderRow({
   provider,
+  reveal,
   secrets,
   onSecret,
   onSave,
 }: {
   provider: ProviderStatus;
+  reveal: boolean;
   secrets: Record<string, string>;
   onSecret: (key: string, value: string) => void;
   onSave: (mode: "api_key" | "subscription") => void;
 }) {
-  const [asked, setAsked] = useState(false);
+  if (!reveal) return null;
   return (
     <div>
       <p>
@@ -805,8 +803,7 @@ function ProviderRow({
           {provider.subscriptionSignedIn ? "Signed in" : "Not signed in"}
         </span>
       </p>
-      {asked ? (
-        <>
+      <>
           <label>
             API key
             <input
@@ -833,11 +830,126 @@ function ProviderRow({
             Save sign-in
           </button>
         </>
-      ) : (
-        <button type="button" onClick={() => setAsked(true)}>
-          Set an API key
-        </button>
-      )}
+    </div>
+  );
+}
+
+function AssistantPanel({
+  projectId,
+  section,
+}: {
+  projectId: string;
+  section: Section | null;
+}) {
+  const [lines, setLines] = useState<Array<{ role: "writer" | "assistant"; text: string }>>([]);
+  const [draft, setDraft] = useState("");
+  const [showKeys, setShowKeys] = useState(false);
+  const [whiteboard, setWhiteboard] = useState(false);
+  const [board, setBoard] = useState("");
+  const [nudge, setNudge] = useState<string | null>(null);
+  const [rules, setRules] = useState<string[]>([]);
+  const lastActivity = useRef(Date.now());
+
+  function noteActivity() {
+    lastActivity.current = Date.now();
+    setNudge(null);
+  }
+
+  useEffect(() => {
+    const mark = () => noteActivity();
+    window.addEventListener("keydown", mark);
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastActivity.current >= SLATE_ASSISTANT_PAUSE_MS) {
+        setNudge("A long pause. I can ask the Author or the Proofreader. I still won't edit the page.");
+      }
+    }, 1000);
+    return () => {
+      window.removeEventListener("keydown", mark);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (!section || !draft.trim()) return;
+    const message = draft.trim();
+    const selection = window.getSelection()?.toString() ?? "";
+    const previous = [...lines].reverse().find((line) => line.role === "assistant")?.text ?? "";
+    setLines((current) => [...current, { role: "writer", text: message }]);
+    setDraft("");
+    noteActivity();
+    try {
+      const body = await api<{
+        reply: string;
+        showKeys: boolean;
+        openWhiteboard: boolean;
+        rules: string[];
+      }>(`/api/projects/${projectId}/assistant`, {
+        method: "POST",
+        body: JSON.stringify({
+          sectionId: section.id,
+          message,
+          selection,
+          previousReply: previous,
+        }),
+      });
+      setLines((current) => [...current, { role: "assistant", text: body.reply }]);
+      setRules(body.rules);
+      if (body.showKeys) setShowKeys(true);
+      if (body.openWhiteboard) setWhiteboard(true);
+    } catch (reason) {
+      setLines((current) => [
+        ...current,
+        { role: "assistant", text: reason instanceof Error ? reason.message : "The assistant could not answer." },
+      ]);
+    }
+  }
+
+  const panel = (
+    <aside className="assistant">
+      <h2>Assistant</h2>
+      <p className="empty">Following {section?.title ?? "the page"}. It does not edit the manuscript.</p>
+      {nudge ? <p className="proposal">{nudge}</p> : null}
+      <div className="assistant-log">
+        {lines.map((line, index) => (
+          <p key={index}>
+            <span className="kind">{line.role}</span> {line.text}
+          </p>
+        ))}
+      </div>
+      {rules.length > 0 ? <p className="empty">Memory: {rules.at(-1)}</p> : null}
+      {showKeys ? <ProviderAccess /> : null}
+      <form onSubmit={(event) => void send(event)}>
+        <label>
+          Ask
+          <input
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              noteActivity();
+            }}
+            placeholder="Ask about this page, or say save that to memory."
+          />
+        </label>
+        <InputSuggestion value={draft} />
+        <div className="row">
+          <button type="submit" disabled={!section}>Send</button>
+          <button type="button" onClick={() => setWhiteboard(true)}>Whiteboard</button>
+        </div>
+      </form>
+    </aside>
+  );
+
+  if (!whiteboard) return panel;
+  return (
+    <div className="whiteboard">
+      {panel}
+      <section>
+        <h2>Whiteboard</h2>
+        <p className="empty">Nothing here is committed to the manuscript.</p>
+        <textarea value={board} onChange={(event) => setBoard(event.target.value)} />
+        <button type="button" onClick={() => setWhiteboard(false)}>Close whiteboard</button>
+      </section>
     </div>
   );
 }

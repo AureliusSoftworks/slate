@@ -12,6 +12,8 @@ import {
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
   authorSlateComposer,
+  followSlatePage,
+  interpretSlateAssistant,
   assertSlateProviderAccess,
   proofreadSlateSelection,
   composeDeterministicDraft,
@@ -1091,6 +1093,115 @@ export function allowProofreading(
     ).run(ownerId, input.permission === "always" ? "*" : projectId, input.from, input.to);
   }
   return getProject(db, ownerId, projectId);
+}
+
+export interface SlateAssistantTurn {
+  reply: string;
+  showKeys: boolean;
+  openWhiteboard: boolean;
+  rules: string[];
+}
+
+function rememberRule(db: DatabaseSync, ownerId: string, projectId: string, rule: string): void {
+  const trimmed = rule.trim();
+  if (!trimmed) {
+    throw new SlateHttpError(400, "empty_rule", "There is no line to save to memory.");
+  }
+  db.prepare(
+    `INSERT INTO assistant_rules (id, owner_id, project_id, rule, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(randomUUID(), ownerId, projectId, trimmed, nowIso());
+}
+
+function listRules(db: DatabaseSync, ownerId: string, projectId: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT rule FROM assistant_rules
+        WHERE owner_id = ? AND project_id = ?
+        ORDER BY created_at`,
+    )
+    .all(ownerId, projectId) as Array<{ rule: string }>;
+  return rows.map((row) => row.rule);
+}
+
+/**
+ * Assistant turn. It may ask the Author or the Proofreader for a reading.
+ * It never writes the manuscript.
+ */
+export function assistantTurn(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: {
+    sectionId: string;
+    message: string;
+    selection: string;
+    previousReply: string;
+  },
+): SlateAssistantTurn {
+  readProjectRow(db, ownerId, projectId);
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  const before = section.prose;
+  const intent = interpretSlateAssistant(input.message, input.previousReply);
+  const rules = () => listRules(db, ownerId, projectId);
+  if (intent.kind === "keys") {
+    return {
+      reply: "The key fields are open. They stay on this machine and out of the book.",
+      showKeys: true,
+      openWhiteboard: false,
+      rules: rules(),
+    };
+  }
+  if (intent.kind === "memory") {
+    rememberRule(db, ownerId, projectId, intent.rule);
+    return {
+      reply: "Saved that rule to memory. The manuscript is unchanged.",
+      showKeys: false,
+      openWhiteboard: false,
+      rules: rules(),
+    };
+  }
+  if (intent.kind === "whiteboard") {
+    return {
+      reply: "The whiteboard is open. Nothing on it is in the manuscript.",
+      showKeys: false,
+      openWhiteboard: true,
+      rules: rules(),
+    };
+  }
+  const ready = listProviderAccess(db, ownerId).some(
+    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
+  );
+  if (!ready && (intent.kind === "ask-author" || intent.kind === "ask-proofreader")) {
+    throw new SlateHttpError(
+      403,
+      "provider_access_required",
+      "Store an API key or sign in before the assistant asks another agent. No model was called.",
+    );
+  }
+  let reply = followSlatePage({
+    sectionTitle: section.title,
+    pageText: section.prose,
+    selection: input.selection,
+  });
+  if (intent.kind === "ask-author") {
+    const authored = authorSlateComposer(input.selection.trim() || input.message, 0);
+    reply =
+      authored.kind === "question"
+        ? `I asked the Author. ${authored.question.prompt} I did not write it on the canvas.`
+        : `I asked the Author. They would write: “${authored.prose}” I did not put it on the canvas.`;
+  }
+  if (intent.kind === "ask-proofreader") {
+    const reading = proofreadSlateSelection(input.selection.trim() || section.prose);
+    reply =
+      reading.lane === "clear"
+        ? "I asked the Proofreader. They found nothing to propose. The manuscript is unchanged."
+        : `I asked the Proofreader. Proposal: ${"bracket" in reading ? reading.bracket : reading.to} It is not applied.`;
+  }
+  if (section.prose !== before) {
+    throw new Error("The assistant changed the manuscript.");
+  }
+  return { reply, showKeys: false, openWhiteboard: false, rules: rules() };
 }
 
 /**

@@ -95,6 +95,14 @@ export function openSlateDatabase(path: string): DatabaseSync {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS assistant_rules (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      rule TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS proof_grants (
       owner_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
