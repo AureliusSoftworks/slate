@@ -12,6 +12,7 @@ import {
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
   authorSlateComposer,
+  shapeSlateAuthorVoice,
   answerSlateShelfChat,
   sparkSlateTurn,
   followSlatePage,
@@ -942,6 +943,9 @@ export function addThread(
 
 const PROVIDER_MODES = new Set<SlateProviderAccessMode>(["api_key", "subscription"]);
 
+/** One in-flight Author call per section, so a second submit cannot pay for a discarded draft. */
+const authorCallsInFlight = new Set<string>();
+
 function storedProviderSecrets(db: DatabaseSync, ownerId: string): string[] {
   const rows = db
     .prepare(`SELECT secret FROM provider_secrets WHERE owner_id = ?`)
@@ -1047,10 +1051,13 @@ export async function authorFromComposer(
 ): Promise<{ result: SlateAuthorResult; project: SlateProjectRecord }> {
   const credential = readAuthorApiKey(db, ownerId);
   if (!credential) {
+    const signedIn = listProviderAccess(db, ownerId).some((item) => item.subscriptionSignedIn);
     throw new SlateHttpError(
       403,
       "provider_access_required",
-      "Store an API key or sign in before the Author can write. No model was called.",
+      signedIn
+        ? "The Author needs a stored API key. Subscription sign-in does not call a model. No draft was written."
+        : "Store an API key before the Author can write. No model was called.",
     );
   }
   assertTextOmitsProviderSecrets(db, ownerId, input.composer, "composer");
@@ -1071,29 +1078,43 @@ export async function authorFromComposer(
     rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
     return { result: resolved, project: getProject(db, ownerId, projectId) };
   }
-  const draft = await callSlateAuthorModel(
-    {
-      provider: credential.provider,
-      apiKey: credential.secret,
-      prompt: resolved.prose,
-    },
-    fetchImpl,
-  );
-  rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
-  createProposal(db, ownerId, projectId, {
-    sectionId: section.id,
-    action: "draft",
-    direction: input.composer,
-    authored: {
-      proposedText: draft,
-      provider: credential.provider,
-      model: SLATE_AUTHOR_MODELS[credential.provider],
-    },
-  });
-  return {
-    result: { kind: "prose", prose: draft, voiceNote: resolved.voiceNote },
-    project: getProject(db, ownerId, projectId),
-  };
+  const flight = `${ownerId}\n${section.id}`;
+  if (authorCallsInFlight.has(flight)) {
+    throw new SlateHttpError(
+      409,
+      "author_busy",
+      "The Author is already writing this section. The manuscript was not changed.",
+    );
+  }
+  authorCallsInFlight.add(flight);
+  try {
+    const draft = await callSlateAuthorModel(
+      {
+        provider: credential.provider,
+        apiKey: credential.secret,
+        prompt: resolved.prose,
+      },
+      fetchImpl,
+    );
+    const shaped = shapeSlateAuthorVoice(draft, voice.samples, voice.enabled);
+    rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
+    createProposal(db, ownerId, projectId, {
+      sectionId: section.id,
+      action: "draft",
+      direction: input.composer,
+      authored: {
+        proposedText: shaped.prose,
+        provider: credential.provider,
+        model: SLATE_AUTHOR_MODELS[credential.provider],
+      },
+    });
+    return {
+      result: { kind: "prose", prose: shaped.prose, voiceNote: shaped.note },
+      project: getProject(db, ownerId, projectId),
+    };
+  } finally {
+    authorCallsInFlight.delete(flight);
+  }
 }
 
 /**

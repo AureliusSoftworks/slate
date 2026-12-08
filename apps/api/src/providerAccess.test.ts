@@ -18,6 +18,7 @@ import {
   resolveProposal,
   saveProviderSecret,
   saveSectionProse,
+  setVoiceEnabled,
 } from "./store.js";
 
 const SECRET = "sk-slate-test-secret-value";
@@ -110,7 +111,9 @@ describe("provider access storage", () => {
           fetchImpl,
         ),
       (error: unknown) =>
-        error instanceof SlateHttpError && error.code === "provider_access_required",
+        error instanceof SlateHttpError &&
+        error.code === "provider_access_required" &&
+        error.message.includes("Store an API key before"),
     );
     recordExternalSubscription(db, "author-a", "anthropic");
     await assert.rejects(
@@ -123,7 +126,9 @@ describe("provider access storage", () => {
           fetchImpl,
         ),
       (error: unknown) =>
-        error instanceof SlateHttpError && error.code === "provider_access_required",
+        error instanceof SlateHttpError &&
+        error.code === "provider_access_required" &&
+        error.message.includes("Subscription sign-in does not call a model"),
     );
     const stored = getProject(db, "author-a", project.id);
     assert.equal(stored.sections.find((section) => section.id === scene.id)?.prose, scene.prose);
@@ -245,6 +250,83 @@ describe("provider access storage", () => {
     const stored = getProject(db, "author-a", project.id);
     assert.equal(stored.sections.find((section) => section.id === scene.id)?.prose, scene.prose);
     assert.equal(stored.proposals.length, 0);
+  });
+
+  it("does not call the provider again while a draft is already in flight", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      await gate;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "One draft." } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const input = { sectionId: scene.id, composer: "She set {OBJECT} down" };
+    const first = authorFromComposer(db, "author-a", project.id, input, fetchImpl);
+    const second = authorFromComposer(db, "author-a", project.id, input, fetchImpl);
+    await assert.rejects(
+      second,
+      (error: unknown) => error instanceof SlateHttpError && error.code === "author_busy",
+    );
+    assert.equal(calls, 1);
+    release();
+    const written = await first;
+    assert.equal(written.project.sections.find((section) => section.id === scene.id)?.prose, scene.prose);
+    assert.equal(written.project.proposals.filter((item) => item.status === "pending").length, 1);
+  });
+
+  it("applies the writer's ending punctuation to the model draft", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    setVoiceEnabled(db, "author-a", true);
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose: "She waited!",
+      recordVoice: true,
+    });
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const written = await authorFromComposer(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, composer: "She set {OBJECT} down" },
+      async () =>
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: "She left the brass key on the step." } }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+    assert.equal(written.result.kind, "prose");
+    if (written.result.kind === "prose") {
+      assert.equal(written.result.prose, "She left the brass key on the step!");
+      assert.match(written.result.voiceNote, /matched ending punctuation/);
+    }
+    assert.equal(
+      written.project.sections.find((section) => section.id === scene.id)?.prose,
+      "She waited!",
+    );
+    assert.equal(
+      written.project.proposals.find((item) => item.status === "pending")?.proposedText,
+      "She left the brass key on the step!",
+    );
   });
 
   it("keeps a proofreading correction as a proposal until it is allowed", () => {

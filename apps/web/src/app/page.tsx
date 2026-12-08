@@ -441,6 +441,8 @@ function Desk({
   >(null);
   const [premise, setPremise] = useState(project.premise);
   const [error, setError] = useState<string | null>(null);
+  const [authorBusy, setAuthorBusy] = useState(false);
+  const authorBusyRef = useRef(false);
   const [recovered, setRecovered] = useState<string | null>(null);
   const section = project.sections.find((item) => item.id === focusId) ?? null;
   const pending = project.proposals.find(
@@ -571,7 +573,9 @@ function Desk({
   }
 
   async function authorWrite(composer: string) {
-    if (!section) return;
+    if (!section || authorBusyRef.current) return;
+    authorBusyRef.current = true;
+    setAuthorBusy(true);
     setError(null);
     try {
       const body = await api<{
@@ -592,6 +596,9 @@ function Desk({
     } catch (reason) {
       setQuestion(null);
       setError(reason instanceof Error ? reason.message : "The Author could not write.");
+    } finally {
+      authorBusyRef.current = false;
+      setAuthorBusy(false);
     }
   }
 
@@ -757,7 +764,7 @@ function Desk({
                       <p>{question.prompt}</p>
                       <div className="row">
                         {question.choices.map((choice) => (
-                          <button key={choice} type="button" onClick={() => void authorWrite(choice)}>
+                          <button key={choice} type="button" disabled={authorBusy} onClick={() => void authorWrite(choice)}>
                             {choice}
                           </button>
                         ))}
@@ -769,7 +776,7 @@ function Desk({
                           onChange={(event) => setOpenAnswer(event.target.value)}
                         />
                       </label>
-                      <button type="button" onClick={() => void authorWrite(openAnswer)}>
+                      <button type="button" disabled={authorBusy} onClick={() => void authorWrite(openAnswer)}>
                         Use this answer
                       </button>
                     </div>
@@ -834,9 +841,14 @@ function Desk({
               <button
                 className="primary"
                 type="submit"
-                disabled={!section || (!project.planApproved && section?.kind !== "imported")}
+                disabled={
+                  authorBusy ||
+                  Boolean(pending) ||
+                  !section ||
+                  (!project.planApproved && section?.kind !== "imported")
+                }
               >
-                Write
+                {authorBusy ? "Writing…" : "Write"}
               </button>
               <button type="button" disabled={!section} onClick={() => void checkSelection()}>
                 Check selection
