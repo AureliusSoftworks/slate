@@ -436,7 +436,13 @@ function Desk({
   const [openAnswer, setOpenAnswer] = useState("");
   const [proofDefault, setProofDefault] = useState<"ask" | "project" | "always">("ask");
   const [proof, setProof] = useState<
-    | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string }
+    | {
+        sectionId: string;
+        lane: "recommender" | "proofreader";
+        from: string;
+        to: string;
+        bracket?: string;
+      }
     | null
   >(null);
   const [premise, setPremise] = useState(project.premise);
@@ -530,6 +536,7 @@ function Desk({
 
   async function checkSelection() {
     if (!section || proofBusyRef.current) return;
+    const readSectionId = section.id;
     const selected = window.getSelection()?.toString() ?? "";
     const selection = selected.trim().length > 0 ? selected : section.prose;
     proofBusyRef.current = true;
@@ -545,7 +552,7 @@ function Desk({
         project: Project;
       }>(`/api/projects/${project.id}/proofread`, {
         method: "POST",
-        body: JSON.stringify({ sectionId: section.id, selection }),
+        body: JSON.stringify({ sectionId: readSectionId, selection }),
       });
       onChange(body.project);
       if (body.applied || body.reading.lane === "clear") {
@@ -555,7 +562,8 @@ function Desk({
         }
         return;
       }
-      setProof(body.reading);
+      // The card stays with the section that was read, even if the picker moves during the call.
+      setProof({ sectionId: readSectionId, ...body.reading });
     } catch (reason) {
       setProof(null);
       setError(reason instanceof Error ? reason.message : "The Proofreader could not read that selection.");
@@ -571,11 +579,11 @@ function Desk({
   }
 
   async function allowProof(permission: "allow" | "project" | "always") {
-    if (!section || !proof) return;
+    if (!proof || section?.id !== proof.sectionId) return;
     const next = await api<{ project: Project }>(`/api/projects/${project.id}/proofread/allow`, {
       method: "POST",
       body: JSON.stringify({
-        sectionId: section.id,
+        sectionId: proof.sectionId,
         from: proof.from,
         to: proof.to,
         permission,
@@ -743,7 +751,7 @@ function Desk({
                     onSave={(prose) => saveProse(prose, section.revision)}
                   />
                   <ContractMap projectId={project.id} sectionId={section.id} prose={section.prose} />
-                  {proof ? (
+                  {proof && proof.sectionId === section.id ? (
                     <div className="proposal" role="group" aria-label="Proofreading proposal">
                       <h3>{proof.lane === "recommender" ? "Recommender" : "Proofreader"}</h3>
                       <p style={{ whiteSpace: "pre-wrap" }}>{proof.bracket ?? proof.to}</p>
