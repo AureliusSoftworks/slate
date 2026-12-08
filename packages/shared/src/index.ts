@@ -7,6 +7,7 @@ export {
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
   SLATE_LOCAL_OWNER_ID,
   SLATE_PROJECT_ARCHIVE_FORMAT,
+  SLATE_RECOMMENDER_MAX_CHARACTERS,
   SLATE_RECOVERY_DAILY_GENERATIONS,
   SLATE_RECOVERY_FIVE_MINUTE_GENERATIONS,
   SLATE_RECOVERY_HOURLY_GENERATIONS,
@@ -57,6 +58,13 @@ export {
   workingTitleFromSpark,
 } from "./wildcards.js";
 export type { SlateResolvedSpark, SlateWildcardName } from "./wildcards.js";
+export {
+  SLATE_PROOF_FIXES,
+  parseSlateProofDefault,
+  proofreadSlateSelection,
+  slateInputSuggestion,
+} from "./proofreader.js";
+export type { SlateProofPermission, SlateProofreading } from "./proofreader.js";
 export { authorSlateComposer } from "./author.js";
 export type { SlateAuthorQuestion, SlateAuthorResult } from "./author.js";
 export {

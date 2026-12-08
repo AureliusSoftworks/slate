@@ -1,0 +1,82 @@
+import { SLATE_RECOMMENDER_MAX_CHARACTERS } from "./constants.js";
+
+/** Small local fixes. These are proposals, not a remote model. */
+export const SLATE_PROOF_FIXES = Object.freeze([
+  { from: "teh", to: "the" },
+  { from: "recieve", to: "receive" },
+  { from: "seperate", to: "separate" },
+]);
+
+export type SlateProofPermission = "ask" | "project" | "always";
+
+export type SlateProofreading =
+  | {
+      lane: "recommender";
+      from: string;
+      to: string;
+      /** Bracketed replacement, for a short selection. */
+      bracket: string;
+    }
+  | {
+      lane: "proofreader";
+      from: string;
+      to: string;
+    }
+  | { lane: "clear" };
+
+function applyFixes(text: string): { next: string; from: string; to: string } | null {
+  for (const fix of SLATE_PROOF_FIXES) {
+    const pattern = new RegExp(`\\b${fix.from}\\b`, "i");
+    const found = text.match(pattern);
+    if (!found || found.index === undefined) continue;
+    const next =
+      text.slice(0, found.index) + fix.to + text.slice(found.index + found[0].length);
+    return { next, from: found[0], to: fix.to };
+  }
+  return null;
+}
+
+/**
+ * A short selection becomes one bracketed recommender edit.
+ * A longer selection becomes a proofreader proposal for the whole span.
+ */
+export function proofreadSlateSelection(
+  selection: string,
+  maxCharacters = SLATE_RECOMMENDER_MAX_CHARACTERS,
+): SlateProofreading {
+  const text = selection;
+  if (!text.trim()) return { lane: "clear" };
+  const fix = applyFixes(text);
+  if (!fix || fix.next === text) return { lane: "clear" };
+  if (text.length <= maxCharacters) {
+    return {
+      lane: "recommender",
+      from: fix.from,
+      to: fix.to,
+      bracket: `[${fix.from}] → [${fix.to}]`,
+    };
+  }
+  let proposed = text;
+  let guard = 0;
+  while (guard < 20) {
+    const step = applyFixes(proposed);
+    if (!step) break;
+    proposed = step.next;
+    guard += 1;
+  }
+  return { lane: "proofreader", from: text, to: proposed };
+}
+
+/** Suggestion for any text field. Null when the field has no small fix. */
+export function slateInputSuggestion(value: string): string | null {
+  const fix = applyFixes(value);
+  if (!fix) return null;
+  return fix.to;
+}
+
+export function parseSlateProofDefault(toml: string): SlateProofPermission {
+  const match = toml.match(/^\s*default\s*=\s*"(ask|project|always)"\s*$/m);
+  if (!match) return "ask";
+  if (match[1] === "project" || match[1] === "always") return match[1];
+  return "ask";
+}

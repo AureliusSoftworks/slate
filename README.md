@@ -6,6 +6,8 @@ Slate is a local-first prose desk for one operator. This repository is the first
 
 Provider access is local. An OpenAI or Anthropic API key, or a subscription sign-in, is stored in SQLite and is required before any remote model call. This slice still does not call a model. The deterministic composer stays local. Secrets are not returned by the API and cannot be saved into the manuscript or a proposal.
 
+The Proofreader keeps a correction as a proposal until Allow, Always this project, or Always allow. `custom.toml` chooses which of those starts selected. A short selection is a bracketed recommender edit. A longer one goes to the proofreader. The same suggestions show under text fields. Neither runs without a stored key or sign-in.
+
 The Author runs from the composer. A submit writes resolved prose onto the canvas. Known `{PLACE}`-style tokens apply as you type on the canvas, and again when the composer is submitted. If the dump is ambiguous, the Author asks with a question card on the canvas. With no stored key or sign-in, that submit fails in the open and does not invent prose.
 
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.

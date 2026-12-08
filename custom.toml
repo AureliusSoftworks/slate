@@ -1,0 +1,5 @@
+# Proofreader permissions. Corrections stay proposals until one of these is chosen.
+# default is the button that starts selected: "ask", "project", or "always".
+
+[proofreader]
+default = "ask"

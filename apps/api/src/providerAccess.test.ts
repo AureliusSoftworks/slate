@@ -3,12 +3,14 @@ import { describe, it } from "node:test";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
+  allowProofreading,
   authorFromComposer,
   createProject,
   createProposal,
   getProject,
   listProviderAccess,
   prepareRemoteModelCall,
+  proofreadSectionSelection,
   redactOwnedSecrets,
   saveProviderSecret,
   saveSectionProse,
@@ -119,6 +121,50 @@ describe("provider access storage", () => {
     assert.equal(
       asked.project.sections.find((section) => section.id === scene.id)?.revision,
       written.project.sections.find((section) => section.id === scene.id)?.revision,
+    );
+  });
+
+  it("keeps a proofreading correction as a proposal until it is allowed", () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose: "She lost teh key in the hall.",
+    });
+    const current = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)!;
+    assert.throws(
+      () =>
+        proofreadSectionSelection(db, "author-a", project.id, {
+          sectionId: scene.id,
+          selection: "teh key",
+        }),
+      (error: unknown) => error instanceof SlateHttpError && error.code === "provider_access_required",
+    );
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const reading = proofreadSectionSelection(db, "author-a", project.id, {
+      sectionId: scene.id,
+      selection: "teh key",
+    });
+    assert.equal(reading.applied, false);
+    assert.equal(reading.reading.lane, "recommender");
+    assert.equal(
+      getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)?.prose,
+      current.prose,
+    );
+    const allowed = allowProofreading(db, "author-a", project.id, {
+      sectionId: scene.id,
+      from: "teh",
+      to: "the",
+      permission: "allow",
+    });
+    assert.match(
+      allowed.sections.find((item) => item.id === scene.id)?.prose ?? "",
+      /She lost the key/,
     );
   });
 });

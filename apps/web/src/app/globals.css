@@ -107,6 +107,12 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
 .assistant h2 { font-size: 1.2rem; margin: 0 0 0.4rem; }
 .assistant h3 { font-size: 1rem; margin: 0.8rem 0 0.3rem; }
 .provider-access { display: grid; gap: 0.45rem; }
+.settings {
+  position: fixed; top: 3.2rem; right: 1rem; z-index: 4; width: min(24rem, calc(100vw - 2rem));
+  background: var(--chrome); border: 1px solid var(--line); border-radius: 0.7rem;
+  padding: 0.9rem 1rem 1.1rem; box-shadow: 0 12px 40px rgb(36 28 22 / 12%);
+}
+.settings h2 { font-family: var(--text); font-weight: 500; margin: 0; }
 .composer {
   grid-column: 1; grid-row: 2;
   border-top: 1px solid var(--line); padding: 0.75rem 1.1rem 0.9rem;

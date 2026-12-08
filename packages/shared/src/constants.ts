@@ -37,6 +37,9 @@ export const SLATE_SCOPE_WORD_TARGETS = Object.freeze({
 
 export type SlateDirectionScope = keyof typeof SLATE_SCOPE_WORD_TARGETS;
 
+/** Bracketed recommender edits stay at or under this many characters. Longer selections go to the proofreader. */
+export const SLATE_RECOMMENDER_MAX_CHARACTERS = 80;
+
 export const SLATE_LOCAL_OWNER_ID = "local-operator";
 
 /** Deterministic composer identity for this session. Not an auxiliary model. */

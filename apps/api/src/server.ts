@@ -1,16 +1,18 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
   SLATE_LOCAL_OWNER_ID,
   isSlateModelProvider,
+  parseSlateProofDefault,
 } from "@slate/shared";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
   addCharacter,
   addThread,
+  allowProofreading,
   authorFromComposer,
   clearProviderSecret,
   createProject,
@@ -19,6 +21,7 @@ import {
   listProjects,
   listProviderAccess,
   prepareRemoteModelCall,
+  proofreadSectionSelection,
   resolveProposal,
   saveProviderSecret,
   saveSectionProse,
@@ -102,6 +105,16 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           continuity: "deterministic-only",
           continuityVersion: SLATE_CONTINUITY_CAPABILITY_VERSION,
         });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/proofreader/settings") {
+        let toml = "";
+        try {
+          toml = readFileSync(path.resolve(process.cwd(), "custom.toml"), "utf8");
+        } catch {
+          toml = "";
+        }
+        send(response, 200, { defaultPermission: parseSlateProofDefault(toml) });
         return;
       }
       if (method === "GET" && url.pathname === "/providers") {
@@ -206,6 +219,39 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           },
         );
         send(response, 200, { section });
+        return;
+      }
+      const proofMatch = url.pathname.match(/^\/projects\/([^/]+)\/proofread$/);
+      if (proofMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.sectionId !== "string" || typeof body.selection !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "Proofreading needs a section and a selection.");
+        }
+        send(response, 200, proofreadSectionSelection(db, owner, decodeURIComponent(proofMatch[1]!), {
+          sectionId: body.sectionId,
+          selection: body.selection,
+        }));
+        return;
+      }
+      const allowMatch = url.pathname.match(/^\/projects\/([^/]+)\/proofread\/allow$/);
+      if (allowMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        const permission = body.permission;
+        if (
+          typeof body.sectionId !== "string" ||
+          typeof body.from !== "string" ||
+          typeof body.to !== "string" ||
+          (permission !== "ask" && permission !== "allow" && permission !== "project" && permission !== "always")
+        ) {
+          throw new SlateHttpError(400, "invalid_body", "Allow needs the passage and a permission.");
+        }
+        const project = allowProofreading(db, owner, decodeURIComponent(allowMatch[1]!), {
+          sectionId: body.sectionId,
+          from: body.from,
+          to: body.to,
+          permission: permission === "ask" ? "allow" : permission,
+        });
+        send(response, 200, { project });
         return;
       }
       const authorMatch = url.pathname.match(/^\/projects\/([^/]+)\/author$/);

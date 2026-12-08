@@ -5,6 +5,7 @@ import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
   resolveSlateSpark,
+  slateInputSuggestion,
   workingTitleFromSpark,
   type SlateDirectionScope,
 } from "@slate/shared";
@@ -104,6 +105,7 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [creating, setCreating] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   async function refreshShelf() {
     const body = await api<{ projects: ShelfCard[] }>("/api/projects");
@@ -125,6 +127,9 @@ export default function HomePage() {
       <Desk
         project={project}
         onChange={setProject}
+        settingsOpen={settingsOpen}
+        onSettings={() => setSettingsOpen(true)}
+        onCloseSettings={() => setSettingsOpen(false)}
         onClose={() => {
           setProject(null);
           refreshShelf().catch((reason: Error) => setError(reason.message));
@@ -140,7 +145,9 @@ export default function HomePage() {
           Slate
           <small>The AI writes. The writer directs.</small>
         </div>
+        <button type="button" onClick={() => setSettingsOpen(true)}>Settings</button>
       </header>
+      {settingsOpen ? <SettingsPanel onClose={() => setSettingsOpen(false)} /> : null}
       <section className="shelf">
         <h1>Shelf</h1>
         <p className="lede">
@@ -290,10 +297,16 @@ function Desk({
   project,
   onChange,
   onClose,
+  settingsOpen,
+  onSettings,
+  onCloseSettings,
 }: {
   project: Project;
   onChange: (project: Project) => void;
   onClose: () => void;
+  settingsOpen: boolean;
+  onSettings: () => void;
+  onCloseSettings: () => void;
 }) {
   const [focusId, setFocusId] = useState<string | null>(
     project.sections.find((section) => section.kind === "scene" || section.kind === "imported")
@@ -308,6 +321,11 @@ function Desk({
   const [direction, setDirection] = useState("");
   const [question, setQuestion] = useState<{ prompt: string; choices: string[] } | null>(null);
   const [openAnswer, setOpenAnswer] = useState("");
+  const [proofDefault, setProofDefault] = useState<"ask" | "project" | "always">("ask");
+  const [proof, setProof] = useState<
+    | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string }
+    | null
+  >(null);
   const [premise, setPremise] = useState(project.premise);
   const [error, setError] = useState<string | null>(null);
   const [recovered, setRecovered] = useState<string | null>(null);
@@ -315,6 +333,12 @@ function Desk({
   const pending = project.proposals.find(
     (proposal) => proposal.sectionId === section?.id && proposal.status === "pending",
   );
+
+  useEffect(() => {
+    api<{ defaultPermission: "ask" | "project" | "always" }>("/api/proofreader/settings")
+      .then((body) => setProofDefault(body.defaultPermission))
+      .catch(() => setProofDefault("ask"));
+  }, []);
 
   useEffect(() => {
     const storedTheme = window.localStorage.getItem("slate-theme");
@@ -387,6 +411,48 @@ function Desk({
     onChange(next.project);
   }
 
+  async function checkSelection() {
+    if (!section) return;
+    const selected = window.getSelection()?.toString() ?? "";
+    const selection = selected.trim().length > 0 ? selected : section.prose;
+    setError(null);
+    try {
+      const body = await api<{
+        reading: { lane: "clear" } | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string };
+        applied: boolean;
+        project: Project;
+      }>(`/api/projects/${project.id}/proofread`, {
+        method: "POST",
+        body: JSON.stringify({ sectionId: section.id, selection }),
+      });
+      onChange(body.project);
+      if (body.applied || body.reading.lane === "clear") {
+        setProof(null);
+        if (body.reading.lane === "clear") setError("Nothing to correct in that selection.");
+        return;
+      }
+      setProof(body.reading);
+    } catch (reason) {
+      setProof(null);
+      setError(reason instanceof Error ? reason.message : "The Proofreader could not read that selection.");
+    }
+  }
+
+  async function allowProof(permission: "allow" | "project" | "always") {
+    if (!section || !proof) return;
+    const next = await api<{ project: Project }>(`/api/projects/${project.id}/proofread/allow`, {
+      method: "POST",
+      body: JSON.stringify({
+        sectionId: section.id,
+        from: proof.from,
+        to: proof.to,
+        permission,
+      }),
+    });
+    onChange(next.project);
+    setProof(null);
+  }
+
   async function authorWrite(composer: string) {
     if (!section) return;
     setError(null);
@@ -453,9 +519,11 @@ function Desk({
           <button onClick={() => setMotion((value) => (value === "reduce" ? "full" : "reduce"))}>
             {motion === "reduce" ? "Motion reduced" : "Reduce motion"}
           </button>
+          <button type="button" onClick={onSettings}>Settings</button>
           <button onClick={onClose}>Shelf</button>
         </div>
       </header>
+      {settingsOpen ? <SettingsPanel onClose={onCloseSettings} /> : null}
       {error ? <p className="error">{error}</p> : null}
       {conflict ? <p className="error">{conflict}</p> : null}
       {reading ? (
@@ -531,6 +599,34 @@ function Desk({
                     }}
                     onSave={(prose) => saveProse(prose, section.revision)}
                   />
+                  {proof ? (
+                    <div className="proposal" role="group" aria-label="Proofreading proposal">
+                      <h3>{proof.lane === "recommender" ? "Recommender" : "Proofreader"}</h3>
+                      <p>{proof.bracket ?? proof.to}</p>
+                      <p className="empty">This stays a proposal until you allow it.</p>
+                      <div className="row">
+                        {([
+                          ["allow", "Allow"],
+                          ["project", "Always this project"],
+                          ["always", "Always allow"],
+                        ] as const).map(([permission, label]) => (
+                          <button
+                            key={permission}
+                            type="button"
+                            className={
+                              (proofDefault === "ask" && permission === "allow") ||
+                              proofDefault === permission
+                                ? "primary"
+                                : undefined
+                            }
+                            onClick={() => void allowProof(permission)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                   {question ? (
                     <div className="proposal" role="group" aria-label="Author question">
                       <h3>Author question</h3>
@@ -590,6 +686,7 @@ function Desk({
                 placeholder="Brain-dump the scene. {PLACE} and the other tokens apply when this is written onto the canvas."
               />
             </label>
+            <InputSuggestion value={direction} />
             <div className="row actions">
               {!project.planApproved ? (
                 <button type="button" onClick={() => void patch({ premise, approvePlan: true })}>
@@ -602,6 +699,9 @@ function Desk({
                 disabled={!section || (!project.planApproved && section?.kind !== "imported")}
               >
                 Write
+              </button>
+              <button type="button" disabled={!section} onClick={() => void checkSelection()}>
+                Check selection
               </button>
             </div>
           </form>
@@ -661,34 +761,63 @@ function ProviderAccess() {
   return (
     <div className="provider-access">
       <h3>Provider access</h3>
-      <p className="empty">A model call waits until an API key or a subscription sign-in is stored. Neither is written into the book.</p>
+      <p className="empty">Store an API key or sign in before a model runs. The key stays on this machine and out of the book.</p>
       {message ? <p className="empty">{message}</p> : null}
       {(providers ?? []).map((provider) => (
-        <div key={provider.provider}>
-          <p>
-            <strong>{provider.provider}</strong>
-            <span className="empty">
-              {" "}
-              {provider.apiKeyConfigured ? "API key stored" : "No API key"}
-              {" · "}
-              {provider.subscriptionSignedIn ? "Signed in" : "Not signed in"}
-            </span>
-          </p>
+        <ProviderRow
+          key={provider.provider}
+          provider={provider}
+          secrets={secrets}
+          onSecret={(key, value) => setSecrets((current) => ({ ...current, [key]: value }))}
+          onSave={(mode) => void save(provider.provider, mode)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function InputSuggestion({ value }: { value: string }) {
+  const suggestion = slateInputSuggestion(value);
+  if (!suggestion) return null;
+  return <p className="empty">Suggestion: {suggestion}</p>;
+}
+
+function ProviderRow({
+  provider,
+  secrets,
+  onSecret,
+  onSave,
+}: {
+  provider: ProviderStatus;
+  secrets: Record<string, string>;
+  onSecret: (key: string, value: string) => void;
+  onSave: (mode: "api_key" | "subscription") => void;
+}) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <div>
+      <p>
+        <strong>{provider.provider}</strong>
+        <span className="empty">
+          {" "}
+          {provider.apiKeyConfigured ? "API key stored" : "No API key"}
+          {" · "}
+          {provider.subscriptionSignedIn ? "Signed in" : "Not signed in"}
+        </span>
+      </p>
+      {asked ? (
+        <>
           <label>
             API key
             <input
               type="password"
               autoComplete="off"
               value={secrets[`${provider.provider}:api_key`] ?? ""}
-              onChange={(event) =>
-                setSecrets((current) => ({
-                  ...current,
-                  [`${provider.provider}:api_key`]: event.target.value,
-                }))
-              }
+              onChange={(event) => onSecret(`${provider.provider}:api_key`, event.target.value)}
             />
           </label>
-          <button type="button" onClick={() => void save(provider.provider, "api_key")}>
+          <InputSuggestion value={secrets[`${provider.provider}:api_key`] ?? ""} />
+          <button type="button" onClick={() => onSave("api_key")}>
             Save API key
           </button>
           <label>
@@ -697,19 +826,37 @@ function ProviderAccess() {
               type="password"
               autoComplete="off"
               value={secrets[`${provider.provider}:subscription`] ?? ""}
-              onChange={(event) =>
-                setSecrets((current) => ({
-                  ...current,
-                  [`${provider.provider}:subscription`]: event.target.value,
-                }))
-              }
+              onChange={(event) => onSecret(`${provider.provider}:subscription`, event.target.value)}
             />
           </label>
-          <button type="button" onClick={() => void save(provider.provider, "subscription")}>
+          <button type="button" onClick={() => onSave("subscription")}>
             Save sign-in
           </button>
-        </div>
-      ))}
+        </>
+      ) : (
+        <button type="button" onClick={() => setAsked(true)}>
+          Set an API key
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SettingsPanel({ onClose }: { onClose: () => void }) {
+  const [permission, setPermission] = useState("ask");
+  useEffect(() => {
+    api<{ defaultPermission: string }>("/api/proofreader/settings")
+      .then((body) => setPermission(body.defaultPermission))
+      .catch(() => setPermission("ask"));
+  }, []);
+  return (
+    <div className="settings" role="dialog" aria-label="Settings">
+      <div className="row">
+        <h2>Settings</h2>
+        <button type="button" onClick={onClose}>Close</button>
+      </div>
+      <p className="empty">Proofreader default from custom.toml: {permission}</p>
+      <ProviderAccess />
     </div>
   );
 }

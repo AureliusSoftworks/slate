@@ -13,10 +13,13 @@ import {
   workingTitleFromSpark,
   authorSlateComposer,
   assertSlateProviderAccess,
+  proofreadSlateSelection,
   composeDeterministicDraft,
   composeDeterministicRevision,
   redactSlateSecrets,
   type SlateAuthorResult,
+  type SlateProofPermission,
+  type SlateProofreading,
   type SlateDirectionScope,
   type SlateModelProvider,
   type SlateProviderAccess,
@@ -1004,6 +1007,90 @@ export function authorFromComposer(
     prose,
   });
   return { result, project: getProject(db, ownerId, projectId) };
+}
+
+function proofGrant(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  fromText: string,
+  toText: string,
+): boolean {
+  const row = db
+    .prepare(
+      `SELECT 1 AS hit FROM proof_grants
+        WHERE owner_id = ? AND from_text = ? AND to_text = ?
+          AND (project_id = ? OR project_id = '*')`,
+    )
+    .get(ownerId, fromText, toText, projectId) as { hit: number } | undefined;
+  return Boolean(row);
+}
+
+/**
+ * Proofread a selection. No provider means a visible failure and no rewrite.
+ * Granted fixes can apply. Everything else stays a proposal.
+ */
+export function proofreadSectionSelection(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: { sectionId: string; selection: string },
+): { reading: SlateProofreading; applied: boolean; project: SlateProjectRecord } {
+  const ready = listProviderAccess(db, ownerId).some(
+    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
+  );
+  if (!ready) {
+    throw new SlateHttpError(
+      403,
+      "provider_access_required",
+      "Store an API key or sign in before the Proofreader can read. No model was called.",
+    );
+  }
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  const reading = proofreadSlateSelection(input.selection);
+  if (reading.lane === "clear") {
+    return { reading, applied: false, project: getProject(db, ownerId, projectId) };
+  }
+  if (
+    proofGrant(db, ownerId, projectId, reading.from, reading.to) &&
+    section.prose.includes(reading.from)
+  ) {
+    saveSectionProse(db, ownerId, projectId, section.id, {
+      expectedRevision: section.revision,
+      prose: section.prose.replace(reading.from, reading.to),
+    });
+    return { reading, applied: true, project: getProject(db, ownerId, projectId) };
+  }
+  return { reading, applied: false, project: getProject(db, ownerId, projectId) };
+}
+
+export function allowProofreading(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: {
+    sectionId: string;
+    from: string;
+    to: string;
+    permission: SlateProofPermission | "allow";
+  },
+): SlateProjectRecord {
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  if (!section.prose.includes(input.from)) {
+    throw new SlateHttpError(409, "selection_changed", "That passage changed before it could be allowed.");
+  }
+  saveSectionProse(db, ownerId, projectId, section.id, {
+    expectedRevision: section.revision,
+    prose: section.prose.replace(input.from, input.to),
+  });
+  if (input.permission === "project" || input.permission === "always") {
+    db.prepare(
+      `INSERT INTO proof_grants (owner_id, project_id, from_text, to_text)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(owner_id, project_id, from_text, to_text) DO NOTHING`,
+    ).run(ownerId, input.permission === "always" ? "*" : projectId, input.from, input.to);
+  }
+  return getProject(db, ownerId, projectId);
 }
 
 /**
