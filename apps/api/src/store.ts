@@ -25,6 +25,7 @@ import {
   assertSlateProviderAccess,
   SLATE_AUTHOR_MODELS,
   SLATE_PROVIDER_SECRET_MIN_LENGTH,
+  SLATE_RECOMMENDER_MAX_CHARACTERS,
   proofreadSlateSelection,
   composeDeterministicDraft,
   composeDeterministicRevision,
@@ -47,6 +48,7 @@ import {
   type SlateSectionKind,
 } from "@slate/shared";
 import { callSlateAuthorModel } from "./authorModel.js";
+import { callSlateProofreaderModel } from "./proofreaderModel.js";
 import { SlateHttpError, SlateNotFoundError, SlateStaleWriteError } from "./errors.js";
 
 export type SlatePhase = "shape" | "draft" | "refine";
@@ -946,6 +948,9 @@ const PROVIDER_MODES = new Set<SlateProviderAccessMode>(["api_key", "subscriptio
 /** One in-flight Author call per section, so a second submit cannot pay for a discarded draft. */
 const authorCallsInFlight = new Set<string>();
 
+/** One in-flight Proofreader call per section, so a second check cannot pay for a discarded read. */
+const proofreaderCallsInFlight = new Set<string>();
+
 function storedProviderSecrets(db: DatabaseSync, ownerId: string): string[] {
   const rows = db
     .prepare(`SELECT secret FROM provider_secrets WHERE owner_id = ?`)
@@ -1172,28 +1177,22 @@ function proofGrant(
   return Boolean(row);
 }
 
+/** A long, non-blank selection is the proofreader. Shorter ones stay on the recommender. */
+function usesProofreaderModel(selection: string): boolean {
+  return selection.trim().length > 0 && selection.length > SLATE_RECOMMENDER_MAX_CHARACTERS;
+}
+
 /**
- * Proofread a selection. No provider means a visible failure and no rewrite.
- * Granted fixes can apply. Everything else stays a proposal.
+ * Keep a granted pair, and leave every other reading as a proposal.
+ * A clear reading writes nothing.
  */
-export function proofreadSectionSelection(
+function settleProofreading(
   db: DatabaseSync,
   ownerId: string,
   projectId: string,
-  input: { sectionId: string; selection: string },
+  section: SectionRow,
+  reading: SlateProofreading,
 ): { reading: SlateProofreading; applied: boolean; project: SlateProjectRecord } {
-  const ready = listProviderAccess(db, ownerId).some(
-    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
-  );
-  if (!ready) {
-    throw new SlateHttpError(
-      403,
-      "provider_access_required",
-      "Store an API key or sign in before the Proofreader can read. No model was called.",
-    );
-  }
-  const section = sectionRow(db, ownerId, projectId, input.sectionId);
-  const reading = proofreadSlateSelection(input.selection, undefined, readVoice(db, ownerId));
   if (reading.lane === "clear") {
     return { reading, applied: false, project: getProject(db, ownerId, projectId) };
   }
@@ -1208,6 +1207,87 @@ export function proofreadSectionSelection(
     return { reading, applied: true, project: getProject(db, ownerId, projectId) };
   }
   return { reading, applied: false, project: getProject(db, ownerId, projectId) };
+}
+
+/**
+ * One model call for a long selection.
+ * No API key refuses in the open and does not invent a local correction.
+ */
+async function proofreadLongSelection(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  section: SectionRow,
+  selection: string,
+  fetchImpl: typeof fetch,
+): Promise<{ reading: SlateProofreading; applied: boolean; project: SlateProjectRecord }> {
+  const credential = readAuthorApiKey(db, ownerId);
+  if (!credential) {
+    throw new SlateHttpError(
+      403,
+      "provider_access_required",
+      "The Proofreader needs a stored API key. Subscription sign-in does not call a model. No correction was written.",
+    );
+  }
+  assertTextOmitsProviderSecrets(db, ownerId, selection, "selection");
+  const flight = `${ownerId}\n${section.id}`;
+  if (proofreaderCallsInFlight.has(flight)) {
+    throw new SlateHttpError(
+      409,
+      "proofreader_busy",
+      "The Proofreader is already reading this section. The manuscript was not changed.",
+    );
+  }
+  proofreaderCallsInFlight.add(flight);
+  try {
+    const corrected = await callSlateProofreaderModel(
+      {
+        provider: credential.provider,
+        apiKey: credential.secret,
+        passage: selection,
+      },
+      fetchImpl,
+    );
+    const unchanged = corrected === selection || corrected === selection.trim();
+    const reading: SlateProofreading = unchanged
+      ? { lane: "clear" }
+      : { lane: "proofreader", from: selection, to: corrected };
+    const fresh = sectionRow(db, ownerId, projectId, section.id);
+    return settleProofreading(db, ownerId, projectId, fresh, reading);
+  } finally {
+    proofreaderCallsInFlight.delete(flight);
+  }
+}
+
+/**
+ * Proofread a selection.
+ * A short selection stays a local bracketed recommender edit and does not call.
+ * A long selection calls the stored API key's provider once. The result stays a
+ * proposal until it is allowed. No key fails in the open and does not invent a correction.
+ */
+export async function proofreadSectionSelection(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  input: { sectionId: string; selection: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ reading: SlateProofreading; applied: boolean; project: SlateProjectRecord }> {
+  const ready = listProviderAccess(db, ownerId).some(
+    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
+  );
+  if (!ready) {
+    throw new SlateHttpError(
+      403,
+      "provider_access_required",
+      "Store an API key or sign in before the Proofreader can read. No model was called.",
+    );
+  }
+  const section = sectionRow(db, ownerId, projectId, input.sectionId);
+  if (!usesProofreaderModel(input.selection)) {
+    const reading = proofreadSlateSelection(input.selection, undefined, readVoice(db, ownerId));
+    return settleProofreading(db, ownerId, projectId, section, reading);
+  }
+  return proofreadLongSelection(db, ownerId, projectId, section, input.selection, fetchImpl);
 }
 
 export function allowProofreading(

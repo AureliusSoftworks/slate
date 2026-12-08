@@ -436,13 +436,21 @@ function Desk({
   const [openAnswer, setOpenAnswer] = useState("");
   const [proofDefault, setProofDefault] = useState<"ask" | "project" | "always">("ask");
   const [proof, setProof] = useState<
-    | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string }
+    | {
+        sectionId: string;
+        lane: "recommender" | "proofreader";
+        from: string;
+        to: string;
+        bracket?: string;
+      }
     | null
   >(null);
   const [premise, setPremise] = useState(project.premise);
   const [error, setError] = useState<string | null>(null);
   const [authorBusy, setAuthorBusy] = useState(false);
   const authorBusyRef = useRef(false);
+  const [proofBusy, setProofBusy] = useState(false);
+  const proofBusyRef = useRef(false);
   const [recovered, setRecovered] = useState<string | null>(null);
   const section = project.sections.find((item) => item.id === focusId) ?? null;
   const pending = project.proposals.find(
@@ -527,9 +535,13 @@ function Desk({
   }
 
   async function checkSelection() {
-    if (!section) return;
+    if (!section || proofBusyRef.current) return;
+    const readSectionId = section.id;
     const selected = window.getSelection()?.toString() ?? "";
     const selection = selected.trim().length > 0 ? selected : section.prose;
+    proofBusyRef.current = true;
+    setProofBusy(true);
+    setProof(null);
     setError(null);
     try {
       const body = await api<{
@@ -540,7 +552,7 @@ function Desk({
         project: Project;
       }>(`/api/projects/${project.id}/proofread`, {
         method: "POST",
-        body: JSON.stringify({ sectionId: section.id, selection }),
+        body: JSON.stringify({ sectionId: readSectionId, selection }),
       });
       onChange(body.project);
       if (body.applied || body.reading.lane === "clear") {
@@ -550,19 +562,28 @@ function Desk({
         }
         return;
       }
-      setProof(body.reading);
+      // The card stays with the section that was read, even if the picker moves during the call.
+      setProof({ sectionId: readSectionId, ...body.reading });
     } catch (reason) {
       setProof(null);
       setError(reason instanceof Error ? reason.message : "The Proofreader could not read that selection.");
+    } finally {
+      proofBusyRef.current = false;
+      setProofBusy(false);
     }
   }
 
+  /** The proposal was never written. Clearing it leaves the manuscript as it is. */
+  function dismissProof() {
+    setProof(null);
+  }
+
   async function allowProof(permission: "allow" | "project" | "always") {
-    if (!section || !proof) return;
+    if (!proof || section?.id !== proof.sectionId) return;
     const next = await api<{ project: Project }>(`/api/projects/${project.id}/proofread/allow`, {
       method: "POST",
       body: JSON.stringify({
-        sectionId: section.id,
+        sectionId: proof.sectionId,
         from: proof.from,
         to: proof.to,
         permission,
@@ -730,11 +751,13 @@ function Desk({
                     onSave={(prose) => saveProse(prose, section.revision)}
                   />
                   <ContractMap projectId={project.id} sectionId={section.id} prose={section.prose} />
-                  {proof ? (
+                  {proof && proof.sectionId === section.id ? (
                     <div className="proposal" role="group" aria-label="Proofreading proposal">
                       <h3>{proof.lane === "recommender" ? "Recommender" : "Proofreader"}</h3>
-                      <p>{proof.bracket ?? proof.to}</p>
-                      <p className="empty">This stays a proposal until you allow it.</p>
+                      <p style={{ whiteSpace: "pre-wrap" }}>{proof.bracket ?? proof.to}</p>
+                      <p className="empty">
+                        This stays a proposal until you allow it. Decline or dismiss leaves the manuscript unchanged.
+                      </p>
                       <div className="row">
                         {([
                           ["allow", "Allow"],
@@ -755,6 +778,12 @@ function Desk({
                             {label}
                           </button>
                         ))}
+                        <button type="button" onClick={dismissProof}>
+                          Decline
+                        </button>
+                        <button type="button" onClick={dismissProof}>
+                          Dismiss
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -850,8 +879,8 @@ function Desk({
               >
                 {authorBusy ? "Writing…" : "Write"}
               </button>
-              <button type="button" disabled={!section} onClick={() => void checkSelection()}>
-                Check selection
+              <button type="button" disabled={!section || proofBusy} onClick={() => void checkSelection()}>
+                {proofBusy ? "Checking…" : "Check selection"}
               </button>
             </div>
           </form>

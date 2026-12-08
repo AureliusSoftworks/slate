@@ -491,7 +491,7 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
         if (typeof body.sectionId !== "string" || typeof body.selection !== "string") {
           throw new SlateHttpError(400, "invalid_body", "Proofreading needs a section and a selection.");
         }
-        send(response, 200, proofreadSectionSelection(db, owner, decodeURIComponent(proofMatch[1]!), {
+        send(response, 200, await proofreadSectionSelection(db, owner, decodeURIComponent(proofMatch[1]!), {
           sectionId: body.sectionId,
           selection: body.selection,
         }));

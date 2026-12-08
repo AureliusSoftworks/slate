@@ -47,7 +47,8 @@ export const SLATE_DETERMINISTIC_PROVIDER = "local";
 export const SLATE_DETERMINISTIC_MODEL = "slate-deterministic-composer";
 
 /**
- * Model ids for the one Author call. Proofreader, Spark, and voice do not use these.
+ * Model ids for the Author call and the Proofreader call.
+ * Spark and voice do not use these.
  * OpenAI's small previous id retires in January 2027; this is the replacement that
  * still answers a chat completion. Anthropic is the current fast Haiku id.
  */
