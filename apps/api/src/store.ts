@@ -12,6 +12,7 @@ import {
   transformSlateLockedRangesForTextEdit,
   workingTitleFromSpark,
   authorSlateComposer,
+  shapeSlateAuthorVoice,
   answerSlateShelfChat,
   sparkSlateTurn,
   followSlatePage,
@@ -22,6 +23,8 @@ import {
   slateFileDataBlock,
   interpretSlateAssistant,
   assertSlateProviderAccess,
+  SLATE_AUTHOR_MODELS,
+  SLATE_PROVIDER_SECRET_MIN_LENGTH,
   proofreadSlateSelection,
   composeDeterministicDraft,
   composeDeterministicRevision,
@@ -43,6 +46,7 @@ import {
   type SlateSectionDocumentV1,
   type SlateSectionKind,
 } from "@slate/shared";
+import { callSlateAuthorModel } from "./authorModel.js";
 import { SlateHttpError, SlateNotFoundError, SlateStaleWriteError } from "./errors.js";
 
 export type SlatePhase = "shape" | "draft" | "refine";
@@ -747,6 +751,12 @@ export function createProposal(
     action: SlateRevisionAction | "draft";
     direction?: string;
     scope?: SlateDirectionScope;
+    /** Author model draft. When set, the deterministic composer is not used. */
+    authored?: {
+      proposedText: string;
+      provider: SlateModelProvider;
+      model: string;
+    };
   },
 ): SlateProposalRecord {
   const project = readProjectRow(db, ownerId, projectId);
@@ -764,8 +774,14 @@ export function createProposal(
   }
   const scope = input.scope ?? requireScope(project.direction_scope);
   const direction = input.direction?.trim() ?? section.direction;
-  const composed =
-    input.action === "draft"
+  const composed = input.authored
+    ? {
+        proposedText: input.authored.proposedText,
+        provider: input.authored.provider,
+        model: input.authored.model,
+        contentHash: slateSha256(input.authored.proposedText),
+      }
+    : input.action === "draft"
       ? composeDeterministicDraft({
           title: section.title,
           summary: section.summary,
@@ -779,6 +795,7 @@ export function createProposal(
           direction,
           scope,
         });
+  assertTextOmitsProviderSecrets(db, ownerId, composed.proposedText, "proposal");
   const id = randomUUID();
   const stamp = nowIso();
   db.prepare(
@@ -845,7 +862,7 @@ export function resolveProposal(
   if (section.revision !== Number(proposal.base_revision)) {
     throw new SlateStaleWriteError(section.revision);
   }
-  const proposed = String(proposal.proposed_text);
+  const proposed = manuscriptAfterAccept(section.prose, proposal);
   const ranges = transformSlateLockedRangesForTextEdit(
     section.prose,
     proposed,
@@ -926,6 +943,9 @@ export function addThread(
 
 const PROVIDER_MODES = new Set<SlateProviderAccessMode>(["api_key", "subscription"]);
 
+/** One in-flight Author call per section, so a second submit cannot pay for a discarded draft. */
+const authorCallsInFlight = new Set<string>();
+
 function storedProviderSecrets(db: DatabaseSync, ownerId: string): string[] {
   const rows = db
     .prepare(`SELECT secret FROM provider_secrets WHERE owner_id = ?`)
@@ -980,7 +1000,7 @@ export function saveProviderSecret(
     );
   }
   const trimmed = secret.trim();
-  if (!PROVIDER_MODES.has(mode) || trimmed.length < 12) {
+  if (!PROVIDER_MODES.has(mode) || trimmed.length < SLATE_PROVIDER_SECRET_MIN_LENGTH) {
     throw new SlateHttpError(400, "invalid_secret", "That credential is too short to store.");
   }
   db.prepare(
@@ -1018,40 +1038,121 @@ export function clearProviderSecret(
 }
 
 /**
- * Composer submit for the Author. A missing key or sign-in fails here.
- * The text is not sent to a model, and the deterministic drafter is not used.
+ * Composer submit for the Author.
+ * A stored API key calls that provider once. The draft is a proposal until accept.
+ * No key fails in the open and does not invent prose. Questions stay local.
  */
-export function authorFromComposer(
+export async function authorFromComposer(
   db: DatabaseSync,
   ownerId: string,
   projectId: string,
   input: { sectionId: string; composer: string },
-): { result: SlateAuthorResult; project: SlateProjectRecord } {
-  const ready = listProviderAccess(db, ownerId).some(
-    (item) => item.apiKeyConfigured || item.subscriptionSignedIn,
-  );
-  if (!ready) {
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ result: SlateAuthorResult; project: SlateProjectRecord }> {
+  const credential = readAuthorApiKey(db, ownerId);
+  if (!credential) {
+    const signedIn = listProviderAccess(db, ownerId).some((item) => item.subscriptionSignedIn);
     throw new SlateHttpError(
       403,
       "provider_access_required",
-      "Store an API key or sign in before the Author can write. No model was called.",
+      signedIn
+        ? "The Author needs a stored API key. Subscription sign-in does not call a model. No draft was written."
+        : "Store an API key before the Author can write. No model was called.",
     );
   }
   assertTextOmitsProviderSecrets(db, ownerId, input.composer, "composer");
   const section = sectionRow(db, ownerId, projectId, input.sectionId);
-  const voice = readVoice(db, ownerId);
-  rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
-  const result = authorSlateComposer(input.composer, 0, voice);
-  if (result.kind === "question") {
-    return { result, project: getProject(db, ownerId, projectId) };
+  assertWritableSection(section);
+  const pending = db
+    .prepare(
+      `SELECT id FROM proposals
+        WHERE owner_id = ? AND section_id = ? AND status = 'pending'`,
+    )
+    .get(ownerId, section.id);
+  if (pending) {
+    throw new SlateNotFoundError("Resolve the open proposal before another one.");
   }
-  const existing = section.prose.trim();
-  const prose = existing ? `${existing}\n\n${result.prose}` : result.prose;
-  saveSectionProse(db, ownerId, projectId, section.id, {
-    expectedRevision: section.revision,
-    prose,
-  });
-  return { result, project: getProject(db, ownerId, projectId) };
+  const voice = readVoice(db, ownerId);
+  const resolved = authorSlateComposer(input.composer, 0, voice);
+  if (resolved.kind === "question") {
+    rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
+    return { result: resolved, project: getProject(db, ownerId, projectId) };
+  }
+  const flight = `${ownerId}\n${section.id}`;
+  if (authorCallsInFlight.has(flight)) {
+    throw new SlateHttpError(
+      409,
+      "author_busy",
+      "The Author is already writing this section. The manuscript was not changed.",
+    );
+  }
+  authorCallsInFlight.add(flight);
+  try {
+    const draft = await callSlateAuthorModel(
+      {
+        provider: credential.provider,
+        apiKey: credential.secret,
+        prompt: resolved.prose,
+      },
+      fetchImpl,
+    );
+    const shaped = shapeSlateAuthorVoice(draft, voice.samples, voice.enabled);
+    rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
+    createProposal(db, ownerId, projectId, {
+      sectionId: section.id,
+      action: "draft",
+      direction: input.composer,
+      authored: {
+        proposedText: shaped.prose,
+        provider: credential.provider,
+        model: SLATE_AUTHOR_MODELS[credential.provider],
+      },
+    });
+    return {
+      result: { kind: "prose", prose: shaped.prose, voiceNote: shaped.note },
+      project: getProject(db, ownerId, projectId),
+    };
+  } finally {
+    authorCallsInFlight.delete(flight);
+  }
+}
+
+/**
+ * The latest stored API key. Subscription sign-in is not a key and cannot call.
+ * A too-short secret is rejected the same way as when it is saved.
+ */
+function readAuthorApiKey(
+  db: DatabaseSync,
+  ownerId: string,
+): { provider: SlateModelProvider; secret: string } | null {
+  const rows = db
+    .prepare(
+      `SELECT provider, secret FROM provider_secrets
+        WHERE owner_id = ? AND mode = 'api_key'
+        ORDER BY updated_at DESC`,
+    )
+    .all(ownerId) as Array<{ provider: string; secret: string }>;
+  for (const row of rows) {
+    if (row.provider !== "openai" && row.provider !== "anthropic") continue;
+    const secret = row.secret.trim();
+    if (secret.length < SLATE_PROVIDER_SECRET_MIN_LENGTH) {
+      throw new SlateHttpError(400, "invalid_secret", "That credential is too short to store.");
+    }
+    return { provider: row.provider, secret };
+  }
+  return null;
+}
+
+/** Remote Author drafts append. Local proposals still replace the section. */
+function manuscriptAfterAccept(existing: string, proposal: Record<string, unknown>): string {
+  const proposed = String(proposal.proposed_text);
+  const provider = String(proposal.provider);
+  if (provider !== "openai" && provider !== "anthropic") return proposed;
+  const base = existing.trim();
+  const addition = proposed.trim();
+  if (!base) return addition;
+  if (!addition) return base;
+  return `${base}\n\n${addition}`;
 }
 
 function proofGrant(

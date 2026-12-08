@@ -20,9 +20,10 @@ function closed(value: string): string {
 }
 
 /**
- * Turns a composer brain-dump into canvas prose.
+ * Turns a composer brain-dump into resolved prose or a question.
  * Known `{TOKENS}` resolve here, after submit. Ambiguity stays a question
- * instead of a guessed paragraph. This does not call a model.
+ * instead of a guessed paragraph. The API calls the model with `prose`
+ * after this returns. This function does not call a model.
  */
 export function authorSlateComposer(
   composer: string,

@@ -4,13 +4,13 @@ The AI writes. The writer directs.
 
 Slate is a local-first prose desk for one operator. This repository is the first usable session: a project shelf of cards, spark-or-import creation, a desk with a canvas, a composer under it, and an assistant beside it, a drafted scene as a proposal, accept and reject, direct autosave, and reopen.
 
-Provider access is local. An OpenAI or Anthropic API key, or a subscription sign-in, is stored in SQLite and is required before any remote model call. This slice still does not call a model. The deterministic composer stays local. Secrets are not returned by the API and cannot be saved into the manuscript or a proposal.
+Provider access is local. An OpenAI or Anthropic API key, or a subscription sign-in, is stored in SQLite. The Author calls the stored API key's provider once. Subscription sign-in does not call a model. The Proofreader, Spark, voice, and the shelf chat stay local. Secrets are not returned by the API and cannot be saved into the manuscript or a proposal.
 
 The assistant follows the open page, uses a selection when you have one, and nudges after a long pause. It can open a whiteboard that is not part of the manuscript. It asks the Author or the Proofreader and does not edit the page itself. “Save that to memory” stores a rule. API key fields stay hidden until you ask for them in the assistant, or you open Settings.
 
 The Proofreader keeps a correction as a proposal until Allow, Always this project, or Always allow. `custom.toml` chooses which of those starts selected. A short selection is a bracketed recommender edit. A longer one goes to the proofreader. The same suggestions show under text fields. Neither runs without a stored key or sign-in.
 
-The Author runs from the composer. A submit writes resolved prose onto the canvas. Known `{PLACE}`-style tokens apply as you type on the canvas, and again when the composer is submitted. If the dump is ambiguous, the Author asks with a question card on the canvas. With no stored key or sign-in, that submit fails in the open and does not invent prose.
+The Author runs from the composer. A submit with a stored API key calls that provider once and shows the draft on the canvas. Nothing is written into the manuscript until you accept. Decline or dismiss leaves the manuscript unchanged. Known `{PLACE}`-style tokens still resolve locally, on the canvas as you type and again before the model sees the brain-dump. If the dump is ambiguous, the Author asks with a question card and does not call. With no stored key, that submit fails in the open (`provider_access_required`) and does not invent a draft. A failed or timed-out call shows the error and leaves the manuscript unchanged.
 
 Each project keeps a narrative contract map on the open section. Paragraphs are chunks. Shared words and writer facts are the links. The map updates when the prose changes. A writer can store key:value facts and upload a file. The file becomes a data block, and uploading a changed file with the same name replaces that block.
 
@@ -24,7 +24,7 @@ Two Mac apps install side by side: **Slate** (main) and **Slate Beta**. Each has
 
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
 
-Drafts and revisions in this session come from a local deterministic composer (`slate-deterministic-composer`). They stay proposals until you accept them. They are not a hosted prose model.
+Scene revisions from the proposal actions still come from the local deterministic composer (`slate-deterministic-composer`). They stay proposals until you accept them. An Author draft comes from the stored provider and stays off the manuscript until you accept it. The Proofreader does not call a model.
 
 ## Run locally
 

@@ -5,6 +5,9 @@ export type SlateModelProvider = (typeof SLATE_MODEL_PROVIDERS)[number];
 export const SLATE_PROVIDER_ACCESS_MODES = ["api_key", "subscription"] as const;
 export type SlateProviderAccessMode = (typeof SLATE_PROVIDER_ACCESS_MODES)[number];
 
+/** Floor already used when a key is stored. Shorter values are rejected. */
+export const SLATE_PROVIDER_SECRET_MIN_LENGTH = 12;
+
 /** Public view of provider access. It never includes a key or a session. */
 export interface SlateProviderAccess {
   provider: SlateModelProvider;

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
+  SLATE_DETERMINISTIC_PROVIDER,
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
   SLATE_ASSISTANT_PAUSE_MS,
   resolveSlateSpark,
@@ -440,6 +441,8 @@ function Desk({
   >(null);
   const [premise, setPremise] = useState(project.premise);
   const [error, setError] = useState<string | null>(null);
+  const [authorBusy, setAuthorBusy] = useState(false);
+  const authorBusyRef = useRef(false);
   const [recovered, setRecovered] = useState<string | null>(null);
   const section = project.sections.find((item) => item.id === focusId) ?? null;
   const pending = project.proposals.find(
@@ -570,7 +573,9 @@ function Desk({
   }
 
   async function authorWrite(composer: string) {
-    if (!section) return;
+    if (!section || authorBusyRef.current) return;
+    authorBusyRef.current = true;
+    setAuthorBusy(true);
     setError(null);
     try {
       const body = await api<{
@@ -591,6 +596,9 @@ function Desk({
     } catch (reason) {
       setQuestion(null);
       setError(reason instanceof Error ? reason.message : "The Author could not write.");
+    } finally {
+      authorBusyRef.current = false;
+      setAuthorBusy(false);
     }
   }
 
@@ -756,7 +764,7 @@ function Desk({
                       <p>{question.prompt}</p>
                       <div className="row">
                         {question.choices.map((choice) => (
-                          <button key={choice} type="button" onClick={() => void authorWrite(choice)}>
+                          <button key={choice} type="button" disabled={authorBusy} onClick={() => void authorWrite(choice)}>
                             {choice}
                           </button>
                         ))}
@@ -768,23 +776,37 @@ function Desk({
                           onChange={(event) => setOpenAnswer(event.target.value)}
                         />
                       </label>
-                      <button type="button" onClick={() => void authorWrite(openAnswer)}>
+                      <button type="button" disabled={authorBusy} onClick={() => void authorWrite(openAnswer)}>
                         Use this answer
                       </button>
                     </div>
                   ) : null}
                   {pending ? (
-                    <div className="proposal">
-                      <h3>Proposal · {pending.action}</h3>
+                    <div
+                      className="proposal"
+                      role="group"
+                      aria-label={
+                        pending.provider === SLATE_DETERMINISTIC_PROVIDER ? "Proposal" : "Author draft"
+                      }
+                    >
+                      <h3>
+                        {pending.provider === SLATE_DETERMINISTIC_PROVIDER
+                          ? `Proposal · ${pending.action}`
+                          : "Author draft"}
+                      </h3>
                       <p style={{ whiteSpace: "pre-wrap" }}>{pending.proposedText || "(empty cut)"}</p>
                       <p className="empty">
+                        {pending.provider === SLATE_DETERMINISTIC_PROVIDER
+                          ? "Nothing is written into the manuscript until you accept. Decline or dismiss leaves it unchanged."
+                          : "This draft stays off the manuscript until you accept. Decline or dismiss leaves it unchanged."}{" "}
                         {pending.provider} / {pending.model} · {pending.contentHash.slice(0, 12)}
                       </p>
                       <div className="row">
                         <button className="primary" onClick={() => void resolve("accept")}>
                           Accept
                         </button>
-                        <button onClick={() => void resolve("reject")}>Reject</button>
+                        <button onClick={() => void resolve("reject")}>Decline</button>
+                        <button onClick={() => void resolve("reject")}>Dismiss</button>
                       </div>
                     </div>
                   ) : null}
@@ -806,7 +828,7 @@ function Desk({
               <textarea
                 value={direction}
                 onChange={(event) => setDirection(event.target.value)}
-                placeholder="Brain-dump the scene. {PLACE} and the other tokens apply when this is written onto the canvas."
+                placeholder="Brain-dump the scene. Known tokens are resolved before the Author is asked. The draft stays off the manuscript until you accept."
               />
             </label>
             <InputSuggestion value={direction} />
@@ -819,9 +841,14 @@ function Desk({
               <button
                 className="primary"
                 type="submit"
-                disabled={!section || (!project.planApproved && section?.kind !== "imported")}
+                disabled={
+                  authorBusy ||
+                  Boolean(pending) ||
+                  !section ||
+                  (!project.planApproved && section?.kind !== "imported")
+                }
               >
-                Write
+                {authorBusy ? "Writing…" : "Write"}
               </button>
               <button type="button" disabled={!section} onClick={() => void checkSelection()}>
                 Check selection
