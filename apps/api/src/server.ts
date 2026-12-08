@@ -524,7 +524,7 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
         if (typeof body.sectionId !== "string" || typeof body.composer !== "string") {
           throw new SlateHttpError(400, "invalid_body", "Author needs a section and composer text.");
         }
-        const authored = authorFromComposer(db, owner, decodeURIComponent(authorMatch[1]!), {
+        const authored = await authorFromComposer(db, owner, decodeURIComponent(authorMatch[1]!), {
           sectionId: body.sectionId,
           composer: body.composer,
         });

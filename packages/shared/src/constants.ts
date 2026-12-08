@@ -46,4 +46,20 @@ export const SLATE_LOCAL_OWNER_ID = "local-operator";
 export const SLATE_DETERMINISTIC_PROVIDER = "local";
 export const SLATE_DETERMINISTIC_MODEL = "slate-deterministic-composer";
 
+/**
+ * Model ids for the one Author call. Proofreader, Spark, and voice do not use these.
+ * OpenAI's small previous id retires in January 2027; this is the replacement that
+ * still answers a chat completion. Anthropic is the current fast Haiku id.
+ */
+export const SLATE_AUTHOR_MODELS = Object.freeze({
+  openai: "gpt-6-luna",
+  anthropic: "claude-haiku-5-5",
+});
+
+/** Stop waiting on the Author provider after this many milliseconds. */
+export const SLATE_AUTHOR_CALL_TIMEOUT_MS = 20_000;
+
+/** Cap on the Author draft. Anthropic counts this as max_tokens; OpenAI as max_completion_tokens. */
+export const SLATE_AUTHOR_MAX_OUTPUT_TOKENS = 1_024;
+
 export const SLATE_FULL_BOOK_PAGE_CHARACTERS = 1_800;

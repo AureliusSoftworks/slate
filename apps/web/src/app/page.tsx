@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   SLATE_CONTINUITY_CAPABILITY_VERSION,
+  SLATE_DETERMINISTIC_PROVIDER,
   SLATE_FULL_BOOK_PAGE_CHARACTERS,
   SLATE_ASSISTANT_PAUSE_MS,
   resolveSlateSpark,
@@ -774,17 +775,31 @@ function Desk({
                     </div>
                   ) : null}
                   {pending ? (
-                    <div className="proposal">
-                      <h3>Proposal · {pending.action}</h3>
+                    <div
+                      className="proposal"
+                      role="group"
+                      aria-label={
+                        pending.provider === SLATE_DETERMINISTIC_PROVIDER ? "Proposal" : "Author draft"
+                      }
+                    >
+                      <h3>
+                        {pending.provider === SLATE_DETERMINISTIC_PROVIDER
+                          ? `Proposal · ${pending.action}`
+                          : "Author draft"}
+                      </h3>
                       <p style={{ whiteSpace: "pre-wrap" }}>{pending.proposedText || "(empty cut)"}</p>
                       <p className="empty">
+                        {pending.provider === SLATE_DETERMINISTIC_PROVIDER
+                          ? "Nothing is written into the manuscript until you accept. Decline or dismiss leaves it unchanged."
+                          : "This draft stays off the manuscript until you accept. Decline or dismiss leaves it unchanged."}{" "}
                         {pending.provider} / {pending.model} · {pending.contentHash.slice(0, 12)}
                       </p>
                       <div className="row">
                         <button className="primary" onClick={() => void resolve("accept")}>
                           Accept
                         </button>
-                        <button onClick={() => void resolve("reject")}>Reject</button>
+                        <button onClick={() => void resolve("reject")}>Decline</button>
+                        <button onClick={() => void resolve("reject")}>Dismiss</button>
                       </div>
                     </div>
                   ) : null}
@@ -806,7 +821,7 @@ function Desk({
               <textarea
                 value={direction}
                 onChange={(event) => setDirection(event.target.value)}
-                placeholder="Brain-dump the scene. {PLACE} and the other tokens apply when this is written onto the canvas."
+                placeholder="Brain-dump the scene. Known tokens are resolved before the Author is asked. The draft stays off the manuscript until you accept."
               />
             </label>
             <InputSuggestion value={direction} />

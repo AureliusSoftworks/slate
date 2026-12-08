@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { SLATE_AUTHOR_MODELS } from "@slate/shared";
 import { openSlateDatabase } from "./db.js";
 import { SlateHttpError } from "./errors.js";
 import {
@@ -12,12 +13,20 @@ import {
   listProviderAccess,
   prepareRemoteModelCall,
   proofreadSectionSelection,
+  recordExternalSubscription,
   redactOwnedSecrets,
+  resolveProposal,
   saveProviderSecret,
   saveSectionProse,
 } from "./store.js";
 
 const SECRET = "sk-slate-test-secret-value";
+
+function refuseFetch(): typeof fetch {
+  return async () => {
+    throw new Error("The Author called a model when it should not have.");
+  };
+}
 
 describe("provider access storage", () => {
   it("stores a key and a subscription without returning either", () => {
@@ -82,7 +91,7 @@ describe("provider access storage", () => {
     assert.equal(exported.includes(SECRET), false);
   });
 
-  it("fails the Author in the open when no provider is stored, and writes resolved prose when one is", () => {
+  it("fails the Author in the open when no key is stored, and does not invent a draft", async () => {
     const db = openSlateDatabase(":memory:");
     const project = createProject(db, "author-a", {
       lane: "spark",
@@ -90,37 +99,152 @@ describe("provider access storage", () => {
       sparkTemplate: "A bell rings once.",
     });
     const scene = project.sections.find((section) => section.kind === "scene")!;
-    assert.throws(
+    const fetchImpl = refuseFetch();
+    await assert.rejects(
       () =>
-        authorFromComposer(db, "author-a", project.id, {
-          sectionId: scene.id,
-          composer: "She set {OBJECT} down",
-        }),
+        authorFromComposer(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, composer: "She set {OBJECT} down" },
+          fetchImpl,
+        ),
       (error: unknown) =>
         error instanceof SlateHttpError && error.code === "provider_access_required",
     );
+    recordExternalSubscription(db, "author-a", "anthropic");
+    await assert.rejects(
+      () =>
+        authorFromComposer(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, composer: "She set {OBJECT} down" },
+          fetchImpl,
+        ),
+      (error: unknown) =>
+        error instanceof SlateHttpError && error.code === "provider_access_required",
+    );
+    const stored = getProject(db, "author-a", project.id);
+    assert.equal(stored.sections.find((section) => section.id === scene.id)?.prose, scene.prose);
+    assert.equal(stored.proposals.length, 0);
+  });
+
+  it("calls the stored provider once and keeps the draft off the manuscript until accept", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose: "The hall was already dark.",
+    });
+    const current = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)!;
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const seen: string[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      seen.push(String(init?.body));
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "She left the brass key on the step." } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const written = await authorFromComposer(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, composer: "She set {OBJECT} down" },
+      fetchImpl,
+    );
+    assert.equal(seen.length, 1);
+    const sent = JSON.parse(seen[0]!) as { messages: Array<{ role: string; content: string }> };
+    const prompt = sent.messages.find((message) => message.role === "user")?.content ?? "";
+    assert.match(prompt, /She set a brass key down\./);
+    assert.equal(prompt.includes("{OBJECT}"), false);
+    assert.equal(written.result.kind, "prose");
+    if (written.result.kind === "prose") {
+      assert.equal(written.result.prose, "She left the brass key on the step.");
+    }
+    const afterDraft = written.project.sections.find((section) => section.id === scene.id);
+    assert.equal(afterDraft?.prose, current.prose);
+    assert.equal(afterDraft?.revision, current.revision);
+    const pending = written.project.proposals.find((item) => item.status === "pending");
+    assert.equal(pending?.proposedText, "She left the brass key on the step.");
+    assert.equal(pending?.provider, "openai");
+    assert.equal(pending?.model, SLATE_AUTHOR_MODELS.openai);
+    const declined = resolveProposal(db, "author-a", project.id, pending!.id, "reject");
     assert.equal(
-      getProject(db, "author-a", project.id).sections.find((section) => section.id === scene.id)?.prose,
+      declined.sections.find((section) => section.id === scene.id)?.prose,
+      current.prose,
+    );
+    const again = await authorFromComposer(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, composer: "She set {OBJECT} down" },
+      fetchImpl,
+    );
+    const draft = again.project.proposals.find((item) => item.status === "pending");
+    const accepted = resolveProposal(db, "author-a", project.id, draft!.id, "accept");
+    assert.equal(
+      accepted.sections.find((section) => section.id === scene.id)?.prose,
+      "The hall was already dark.\n\nShe left the brass key on the step.",
+    );
+  });
+
+  it("keeps an ambiguous dump as a question and does not call", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const asked = await authorFromComposer(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, composer: "the harbor or the station" },
+      refuseFetch(),
+    );
+    assert.equal(asked.result.kind, "question");
+    assert.equal(asked.project.proposals.length, 0);
+    assert.equal(
+      asked.project.sections.find((section) => section.id === scene.id)?.prose,
       scene.prose,
     );
-    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
-    const written = authorFromComposer(db, "author-a", project.id, {
-      sectionId: scene.id,
-      composer: "She set {OBJECT} down",
+  });
+
+  it("shows a failed Author call and leaves the manuscript unchanged", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
     });
-    assert.equal(written.result.kind, "prose");
-    const prose = written.project.sections.find((section) => section.id === scene.id)?.prose ?? "";
-    assert.match(prose, /She set a brass key down\./);
-    assert.equal(prose.includes("holds still long enough"), false);
-    const asked = authorFromComposer(db, "author-a", project.id, {
-      sectionId: scene.id,
-      composer: "the harbor or the station",
-    });
-    assert.equal(asked.result.kind, "question");
-    assert.equal(
-      asked.project.sections.find((section) => section.id === scene.id)?.revision,
-      written.project.sections.find((section) => section.id === scene.id)?.revision,
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    saveProviderSecret(db, "author-a", "anthropic", "api_key", SECRET);
+    const fetchImpl: typeof fetch = async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    };
+    await assert.rejects(
+      () =>
+        authorFromComposer(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, composer: "She set {OBJECT} down" },
+          fetchImpl,
+        ),
+      (error: unknown) => error instanceof SlateHttpError && error.code === "author_model_timeout",
     );
+    const stored = getProject(db, "author-a", project.id);
+    assert.equal(stored.sections.find((section) => section.id === scene.id)?.prose, scene.prose);
+    assert.equal(stored.proposals.length, 0);
   });
 
   it("keeps a proofreading correction as a proposal until it is allowed", () => {
