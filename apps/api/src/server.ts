@@ -33,11 +33,14 @@ import {
   projectContracts,
   setVoiceEnabled,
   voiceStatus,
+  acceptSparkDirection,
   createShelfSession,
   listShelfSessions,
   listWorkflowCommands,
   saveWorkflowCommand,
   setShelfSessionCollapsed,
+  sparkState,
+  sparkTalk,
   talkOnShelf,
   saveContractFact,
   saveContractFile,
@@ -370,6 +373,24 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           proseMode: (body.proseMode as SlateProseMode) ?? "offline",
         });
         send(response, 201, { project });
+        return;
+      }
+      const sparkMatch = url.pathname.match(/^\/projects\/([^/]+)\/spark$/);
+      if (sparkMatch && method === "GET") {
+        send(response, 200, sparkState(db, owner, decodeURIComponent(sparkMatch[1]!)));
+        return;
+      }
+      if (sparkMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.message !== "string") {
+          throw new SlateHttpError(400, "invalid_body", "Spark needs a message.");
+        }
+        send(response, 200, sparkTalk(db, owner, decodeURIComponent(sparkMatch[1]!), body.message));
+        return;
+      }
+      const sparkAccept = url.pathname.match(/^\/projects\/([^/]+)\/spark\/accept$/);
+      if (sparkAccept && method === "POST") {
+        send(response, 200, { project: acceptSparkDirection(db, owner, decodeURIComponent(sparkAccept[1]!)) });
         return;
       }
       const projectMatch = url.pathname.match(/^\/projects\/([^/]+)$/);

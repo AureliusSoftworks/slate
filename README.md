@@ -16,6 +16,8 @@ Each project keeps a narrative contract map on the open section. Paragraphs are 
 
 Voice is a settings switch. When it is on, canvas edits and composer dumps are kept as local samples across projects. The Author copies the writer’s usual ending punctuation from those samples. The Proofreader leaves a token alone when the writer repeats it. This checkout has no vector store, and neither agent calls a style model.
 
+At the start of an empty scene, Spark talks through a direction. The manuscript stays empty until Accept direction. The conversation is local and does not call a model.
+
 The shelf has an ephemeral projects chat. Sessions collapse. The replies come from the project list and from `/workflow` commands the writer saves, such as a repeated style or transition. The chat does not call a model and does not write into a manuscript.
 
 Two Mac apps install side by side: **Slate** (main) and **Slate Beta**. Each has its own bundle id and its own update feed. A beta update cannot replace main, and a main update cannot replace beta. `packaging/package-dmg.sh` lays out a DMG with `packaging/dmg-background.png` and an Applications shortcut, then signs and notarizes only on a Mac with Developer ID and a notarytool keychain profile. This checkout is Linux, so that script stops before signing. Nothing here was notarized.

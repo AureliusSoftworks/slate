@@ -112,6 +112,23 @@ export function openSlateDatabase(path: string): DatabaseSync {
       PRIMARY KEY (owner_id, project_id, name)
     );
 
+    CREATE TABLE IF NOT EXISTS spark_turns (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS spark_directions (
+      owner_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      accepted INTEGER NOT NULL,
+      PRIMARY KEY (owner_id, project_id)
+    );
+
     CREATE TABLE IF NOT EXISTS workflow_commands (
       owner_id TEXT NOT NULL,
       name TEXT NOT NULL,

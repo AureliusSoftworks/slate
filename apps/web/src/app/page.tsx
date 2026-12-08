@@ -691,6 +691,12 @@ function Desk({
                 <>
                   <p className="kind">{section.kind}{section.locked ? " · locked" : ""}</p>
                   <h1>{section.title}</h1>
+                  {section.prose.trim() ? null : (
+                    <SparkKick
+                      projectId={project.id}
+                      onAccepted={onChange}
+                    />
+                  )}
                   {recovered ? (
                     <p className="proposal">
                       Recovered the last unsaved window.{" "}
@@ -885,6 +891,73 @@ function ProviderAccess() {
           onProviders={setProviders}
         />
       ))}
+    </div>
+  );
+}
+
+function SparkKick({
+  projectId,
+  onAccepted,
+}: {
+  projectId: string;
+  onAccepted: (project: Project) => void;
+}) {
+  const [turns, setTurns] = useState<Array<{ role: string; text: string }>>([]);
+  const [direction, setDirection] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [note, setNote] = useState("The page stays empty until you accept a direction.");
+
+  useEffect(() => {
+    api<{ turns: Array<{ role: string; text: string }>; direction: string | null }>(
+      `/api/projects/${projectId}/spark`,
+    )
+      .then((body) => {
+        setTurns(body.turns);
+        setDirection(body.direction);
+      })
+      .catch(() => undefined);
+  }, [projectId]);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    const body = await api<{ reply: string; direction: string | null; prose: string }>(
+      `/api/projects/${projectId}/spark`,
+      { method: "POST", body: JSON.stringify({ message: draft }) },
+    );
+    if (body.prose.trim()) {
+      setNote("Spark wrote before acceptance. That should not happen.");
+      return;
+    }
+    setTurns((current) => [...current, { role: "writer", text: draft }, { role: "assistant", text: body.reply }]);
+    setDirection(body.direction);
+    setDraft("");
+    setNote("The manuscript is still empty.");
+  }
+
+  async function accept() {
+    const body = await api<{ project: Project }>(`/api/projects/${projectId}/spark/accept`, { method: "POST" });
+    onAccepted(body.project);
+  }
+
+  return (
+    <div className="spark" aria-label="Spark">
+      <h3>Spark</h3>
+      <p className="empty">{note}</p>
+      {turns.map((turn, index) => (
+        <p key={index} className={turn.role === "assistant" ? "empty" : ""} style={{ whiteSpace: "pre-wrap" }}>
+          {turn.text}
+        </p>
+      ))}
+      <form onSubmit={(event) => void send(event)}>
+        <input
+          aria-label="Spark message"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="I don't know what to write"
+        />
+        <button type="submit">Ask</button>
+      </form>
+      {direction ? <button type="button" onClick={() => void accept()}>Accept direction</button> : null}
     </div>
   );
 }

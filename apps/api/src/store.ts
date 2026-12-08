@@ -13,6 +13,7 @@ import {
   workingTitleFromSpark,
   authorSlateComposer,
   answerSlateShelfChat,
+  sparkSlateTurn,
   followSlatePage,
   SLATE_VOICE_LOCAL_NOTE,
   SLATE_VOICE_SAMPLE_LIMIT,
@@ -1341,6 +1342,110 @@ function rememberVoiceSample(
   for (const row of extra.slice(SLATE_VOICE_SAMPLE_LIMIT)) {
     db.prepare(`DELETE FROM voice_samples WHERE id = ?`).run(row.id);
   }
+}
+
+export function sparkState(db: DatabaseSync, ownerId: string, projectId: string): {
+  turns: Array<{ role: "writer" | "assistant"; text: string }>;
+  direction: string | null;
+  accepted: boolean;
+} {
+  readProjectRow(db, ownerId, projectId);
+  const turns = db
+    .prepare(
+      `SELECT role, text FROM spark_turns WHERE owner_id = ? AND project_id = ? ORDER BY rowid ASC`,
+    )
+    .all(ownerId, projectId) as Array<{ role: string; text: string }>;
+  const pending = db
+    .prepare(`SELECT direction, accepted FROM spark_directions WHERE owner_id = ? AND project_id = ?`)
+    .get(ownerId, projectId) as { direction: string; accepted: number } | undefined;
+  return {
+    turns: turns.map((turn) => ({
+      role: turn.role === "assistant" ? "assistant" : "writer",
+      text: turn.text,
+    })),
+    direction: pending && pending.accepted === 0 ? pending.direction : null,
+    accepted: pending?.accepted === 1,
+  };
+}
+
+export function sparkTalk(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  message: string,
+): { reply: string; direction: string | null; prose: string } {
+  const project = readProjectRow(db, ownerId, projectId);
+  const scene = db
+    .prepare(
+      `SELECT prose FROM sections WHERE owner_id = ? AND project_id = ? AND kind = 'scene' ORDER BY ordinal ASC LIMIT 1`,
+    )
+    .get(ownerId, projectId) as { prose: string } | undefined;
+  const before = scene?.prose ?? "";
+  const turn = sparkSlateTurn({
+    title: String(project.title),
+    spark: String(project.spark_resolved),
+    message,
+  });
+  const stamp = nowIso();
+  db.prepare(
+    `INSERT INTO spark_turns (id, owner_id, project_id, role, text, created_at) VALUES (?, ?, ?, 'writer', ?, ?)`,
+  ).run(randomUUID(), ownerId, projectId, message.trim(), stamp);
+  db.prepare(
+    `INSERT INTO spark_turns (id, owner_id, project_id, role, text, created_at) VALUES (?, ?, ?, 'assistant', ?, ?)`,
+  ).run(randomUUID(), ownerId, projectId, turn.reply, stamp);
+  if (turn.direction) {
+    db.prepare(
+      `INSERT INTO spark_directions (owner_id, project_id, direction, accepted)
+       VALUES (?, ?, ?, 0)
+       ON CONFLICT(owner_id, project_id) DO UPDATE SET direction = excluded.direction
+       WHERE spark_directions.accepted = 0`,
+    ).run(ownerId, projectId, turn.direction);
+  }
+  const after = (
+    db
+      .prepare(
+        `SELECT prose FROM sections WHERE owner_id = ? AND project_id = ? AND kind = 'scene' ORDER BY ordinal ASC LIMIT 1`,
+      )
+      .get(ownerId, projectId) as { prose: string } | undefined
+  )?.prose ?? "";
+  if (after !== before) {
+    throw new SlateHttpError(500, "spark_wrote", "Spark changed the manuscript before it was accepted.");
+  }
+  return { reply: turn.reply, direction: turn.direction, prose: after };
+}
+
+export function acceptSparkDirection(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+): SlateProjectRecord {
+  const pending = db
+    .prepare(
+      `SELECT direction FROM spark_directions WHERE owner_id = ? AND project_id = ? AND accepted = 0`,
+    )
+    .get(ownerId, projectId) as { direction: string } | undefined;
+  if (!pending) {
+    throw new SlateHttpError(400, "no_direction", "Choose a direction before it can be written.");
+  }
+  const scene = db
+    .prepare(
+      `SELECT id, revision, prose FROM sections
+        WHERE owner_id = ? AND project_id = ? AND kind = 'scene'
+        ORDER BY ordinal ASC LIMIT 1`,
+    )
+    .get(ownerId, projectId) as { id: string; revision: number; prose: string } | undefined;
+  if (!scene) throw new SlateHttpError(404, "missing_section", "This project has no scene.");
+  if (scene.prose.trim()) {
+    throw new SlateHttpError(409, "manuscript_started", "The manuscript already has prose.");
+  }
+  saveSectionProse(db, ownerId, projectId, scene.id, {
+    expectedRevision: scene.revision,
+    prose: pending.direction,
+  });
+  db.prepare(
+    `UPDATE spark_directions SET accepted = 1 WHERE owner_id = ? AND project_id = ?`,
+  ).run(ownerId, projectId);
+  return getProject(db, ownerId, projectId);
 }
 
 export function listWorkflowCommands(db: DatabaseSync, ownerId: string): SlateWorkflowCommand[] {
