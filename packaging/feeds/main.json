@@ -1,5 +1,7 @@
 {
   "channel": "main",
+  "bundleId": "com.aureliussoftworks.slate",
+  "appName": "Slate",
   "version": "0.1.0",
   "notes": "Slate main updates only when a full release is published."
 }
