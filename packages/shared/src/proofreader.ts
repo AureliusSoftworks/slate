@@ -39,7 +39,9 @@ function applyFixes(text: string): { next: string; from: string; to: string } | 
 
 /**
  * A short selection becomes one bracketed recommender edit.
- * A longer selection becomes a proofreader proposal for the whole span.
+ * A longer selection is the proofreader lane. This local dictionary fill is what
+ * the assistant can quote. The desk's proofreader call uses the stored provider
+ * instead of this fill.
  */
 export function proofreadSlateSelection(
   selection: string,

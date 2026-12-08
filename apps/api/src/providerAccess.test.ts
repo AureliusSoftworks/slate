@@ -329,7 +329,7 @@ describe("provider access storage", () => {
     );
   });
 
-  it("keeps a proofreading correction as a proposal until it is allowed", () => {
+  it("keeps a short recommender edit as a proposal and does not call a model", async () => {
     const db = openSlateDatabase(":memory:");
     const project = createProject(db, "author-a", {
       lane: "spark",
@@ -342,19 +342,29 @@ describe("provider access storage", () => {
       prose: "She lost teh key in the hall.",
     });
     const current = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)!;
-    assert.throws(
+    const fetchImpl = refuseFetch();
+    await assert.rejects(
       () =>
-        proofreadSectionSelection(db, "author-a", project.id, {
-          sectionId: scene.id,
-          selection: "teh key",
-        }),
-      (error: unknown) => error instanceof SlateHttpError && error.code === "provider_access_required",
+        proofreadSectionSelection(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, selection: "teh key" },
+          fetchImpl,
+        ),
+      (error: unknown) =>
+        error instanceof SlateHttpError &&
+        error.code === "provider_access_required" &&
+        error.message.includes("Store an API key or sign in"),
     );
     saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
-    const reading = proofreadSectionSelection(db, "author-a", project.id, {
-      sectionId: scene.id,
-      selection: "teh key",
-    });
+    const reading = await proofreadSectionSelection(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, selection: "teh key" },
+      fetchImpl,
+    );
     assert.equal(reading.applied, false);
     assert.equal(reading.reading.lane, "recommender");
     assert.equal(
@@ -371,6 +381,231 @@ describe("provider access storage", () => {
       allowed.sections.find((item) => item.id === scene.id)?.prose ?? "",
       /She lost the key/,
     );
+  });
+
+  it("calls the stored provider once for a long selection and writes nothing until allow", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose = `${"The hall was quiet. ".repeat(6)}She lost teh key.`;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    const current = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)!;
+    assert.ok(prose.length > 80);
+    let calls = 0;
+    const fetchImpl: typeof fetch = async (url, init) => {
+      calls += 1;
+      assert.equal(String(url), "https://api.openai.com/v1/chat/completions");
+      const body = JSON.parse(String(init?.body)) as {
+        model: string;
+        messages: Array<{ role: string; content: string }>;
+      };
+      assert.equal(body.model, SLATE_AUTHOR_MODELS.openai);
+      assert.equal(body.messages.find((message) => message.role === "user")?.content, prose);
+      assert.equal(JSON.stringify(body).includes(SECRET), false);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "She lost the key near the door." } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    await assert.rejects(
+      () =>
+        proofreadSectionSelection(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, selection: prose },
+          fetchImpl,
+        ),
+      (error: unknown) =>
+        error instanceof SlateHttpError &&
+        error.code === "provider_access_required" &&
+        error.message.includes("No model was called"),
+    );
+    assert.equal(calls, 0);
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const reading = await proofreadSectionSelection(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, selection: prose },
+      fetchImpl,
+    );
+    assert.equal(calls, 1);
+    assert.equal(reading.applied, false);
+    assert.equal(reading.reading.lane, "proofreader");
+    if (reading.reading.lane === "proofreader") {
+      assert.equal(reading.reading.from, prose);
+      assert.equal(reading.reading.to, "She lost the key near the door.");
+    }
+    assert.equal(
+      reading.project.sections.find((item) => item.id === scene.id)?.prose,
+      current.prose,
+    );
+    const allowed = allowProofreading(db, "author-a", project.id, {
+      sectionId: scene.id,
+      from: prose,
+      to: "She lost the key near the door.",
+      permission: "allow",
+    });
+    assert.equal(
+      allowed.sections.find((item) => item.id === scene.id)?.prose,
+      "She lost the key near the door.",
+    );
+  });
+
+  it("writes nothing when the model returns the passage unchanged", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose = `${"The hall was quiet. ".repeat(6)}She kept the key.`;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const reading = await proofreadSectionSelection(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, selection: prose },
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: prose } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    assert.equal(reading.reading.lane, "clear");
+    assert.equal(reading.applied, false);
+    assert.equal(reading.project.sections.find((item) => item.id === scene.id)?.prose, prose);
+  });
+
+  it("does not invent a long correction when only a subscription is stored", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose = `${"The hall was quiet. ".repeat(6)}She lost teh key.`;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    recordExternalSubscription(db, "author-a", "anthropic");
+    const short = await proofreadSectionSelection(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, selection: "teh key" },
+      refuseFetch(),
+    );
+    assert.equal(short.applied, false);
+    assert.equal(short.reading.lane, "recommender");
+    await assert.rejects(
+      () =>
+        proofreadSectionSelection(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, selection: prose },
+          refuseFetch(),
+        ),
+      (error: unknown) =>
+        error instanceof SlateHttpError &&
+        error.code === "provider_access_required" &&
+        error.message.includes("Subscription sign-in does not call a model"),
+    );
+    assert.equal(
+      getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)?.prose,
+      prose,
+    );
+  });
+
+  it("shows a failed Proofreader call and leaves the manuscript unchanged", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose = `${"The hall was quiet. ".repeat(6)}She lost teh key.`;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    saveProviderSecret(db, "author-a", "anthropic", "api_key", SECRET);
+    const fetchImpl: typeof fetch = async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    };
+    await assert.rejects(
+      () =>
+        proofreadSectionSelection(
+          db,
+          "author-a",
+          project.id,
+          { sectionId: scene.id, selection: prose },
+          fetchImpl,
+        ),
+      (error: unknown) => error instanceof SlateHttpError && error.code === "proofreader_model_timeout",
+    );
+    const stored = getProject(db, "author-a", project.id);
+    assert.equal(stored.sections.find((item) => item.id === scene.id)?.prose, prose);
+  });
+
+  it("does not call the provider again while a proofread is already in flight", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "The Hall",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose = `${"The hall was quiet. ".repeat(6)}She lost teh key.`;
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      await gate;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "She lost the key near the door." } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const input = { sectionId: scene.id, selection: prose };
+    const first = proofreadSectionSelection(db, "author-a", project.id, input, fetchImpl);
+    const second = proofreadSectionSelection(db, "author-a", project.id, input, fetchImpl);
+    await assert.rejects(
+      second,
+      (error: unknown) => error instanceof SlateHttpError && error.code === "proofreader_busy",
+    );
+    assert.equal(calls, 1);
+    release();
+    const written = await first;
+    assert.equal(written.applied, false);
+    assert.equal(written.project.sections.find((item) => item.id === scene.id)?.prose, prose);
   });
 
   it("lets the assistant ask and remember without editing the manuscript", () => {

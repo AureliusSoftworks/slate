@@ -443,6 +443,8 @@ function Desk({
   const [error, setError] = useState<string | null>(null);
   const [authorBusy, setAuthorBusy] = useState(false);
   const authorBusyRef = useRef(false);
+  const [proofBusy, setProofBusy] = useState(false);
+  const proofBusyRef = useRef(false);
   const [recovered, setRecovered] = useState<string | null>(null);
   const section = project.sections.find((item) => item.id === focusId) ?? null;
   const pending = project.proposals.find(
@@ -527,9 +529,12 @@ function Desk({
   }
 
   async function checkSelection() {
-    if (!section) return;
+    if (!section || proofBusyRef.current) return;
     const selected = window.getSelection()?.toString() ?? "";
     const selection = selected.trim().length > 0 ? selected : section.prose;
+    proofBusyRef.current = true;
+    setProofBusy(true);
+    setProof(null);
     setError(null);
     try {
       const body = await api<{
@@ -554,7 +559,15 @@ function Desk({
     } catch (reason) {
       setProof(null);
       setError(reason instanceof Error ? reason.message : "The Proofreader could not read that selection.");
+    } finally {
+      proofBusyRef.current = false;
+      setProofBusy(false);
     }
+  }
+
+  /** The proposal was never written. Clearing it leaves the manuscript as it is. */
+  function dismissProof() {
+    setProof(null);
   }
 
   async function allowProof(permission: "allow" | "project" | "always") {
@@ -733,8 +746,10 @@ function Desk({
                   {proof ? (
                     <div className="proposal" role="group" aria-label="Proofreading proposal">
                       <h3>{proof.lane === "recommender" ? "Recommender" : "Proofreader"}</h3>
-                      <p>{proof.bracket ?? proof.to}</p>
-                      <p className="empty">This stays a proposal until you allow it.</p>
+                      <p style={{ whiteSpace: "pre-wrap" }}>{proof.bracket ?? proof.to}</p>
+                      <p className="empty">
+                        This stays a proposal until you allow it. Decline or dismiss leaves the manuscript unchanged.
+                      </p>
                       <div className="row">
                         {([
                           ["allow", "Allow"],
@@ -755,6 +770,12 @@ function Desk({
                             {label}
                           </button>
                         ))}
+                        <button type="button" onClick={dismissProof}>
+                          Decline
+                        </button>
+                        <button type="button" onClick={dismissProof}>
+                          Dismiss
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -850,8 +871,8 @@ function Desk({
               >
                 {authorBusy ? "Writing…" : "Write"}
               </button>
-              <button type="button" disabled={!section} onClick={() => void checkSelection()}>
-                Check selection
+              <button type="button" disabled={!section || proofBusy} onClick={() => void checkSelection()}>
+                {proofBusy ? "Checking…" : "Check selection"}
               </button>
             </div>
           </form>
