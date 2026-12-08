@@ -1,5 +1,7 @@
 {
   "channel": "beta",
+  "bundleId": "com.aureliussoftworks.slate.beta",
+  "appName": "Slate Beta",
   "version": "0.1.1",
   "notes": "Slate Beta takes frequent development updates. It does not replace Slate."
 }
