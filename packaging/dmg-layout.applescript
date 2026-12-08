@@ -7,7 +7,10 @@ on run argv
     delay 1
     set imageWindow to container window of imageFolder
     set windowTarget to POSIX path of (target of imageWindow as alias)
-    if windowTarget does not start with mountPath then error "Finder opened a different disk."
+    set resolvedMount to POSIX path of (POSIX file mountPath as alias)
+    if resolvedMount does not end with "/" then set resolvedMount to resolvedMount & "/"
+    if windowTarget does not end with "/" then set windowTarget to windowTarget & "/"
+    if windowTarget does not start with resolvedMount then error "Finder opened a different disk."
     set current view of imageWindow to icon view
     set toolbar visible of imageWindow to false
     set statusbar visible of imageWindow to false

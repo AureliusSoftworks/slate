@@ -67,8 +67,18 @@ mkdir -p "$MOUNT"
 
 cd "$ROOT"
 echo "Installing and building the production app."
+if [ "$CHANNEL" = "beta" ]; then
+  export SLATE_API_ORIGIN="http://127.0.0.1:3858"
+else
+  export SLATE_API_ORIGIN="http://127.0.0.1:3848"
+fi
 npm ci
+rm -rf "$ROOT/apps/web/.next"
 npm run build
+if ! grep -R -q -F "$SLATE_API_ORIGIN" "$ROOT/apps/web/.next"; then
+  echo "The web build is pointed at the wrong API." >&2
+  exit 1
+fi
 test -s "$ROOT/apps/api/dist/server.js"
 test -d "$ROOT/apps/web/.next"
 echo "Build finished. Assembling $APP_NAME.app."
@@ -256,7 +266,8 @@ ln -s /Applications "$MOUNT/Applications"
 mkdir -p "$MOUNT/.background"
 cp "$ROOT/packaging/dmg-background.png" "$MOUNT/.background/background.png"
 diskutil rename "$MOUNT" "Slate Layout $$" >/dev/null
-osascript "$ROOT/packaging/dmg-layout.applescript" "$MOUNT" "$APP_NAME.app"
+MOUNT_PHYSICAL="$(CDPATH= cd -- "$MOUNT" && pwd -P)"
+osascript "$ROOT/packaging/dmg-layout.applescript" "$MOUNT_PHYSICAL" "$APP_NAME.app"
 diskutil rename "$MOUNT" "$APP_NAME" >/dev/null
 python3 - "$MOUNT" "$APP_NAME.app" <<'ENDCHECK'
 import pathlib, sys

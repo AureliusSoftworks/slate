@@ -20,16 +20,40 @@ static pid_t api_pid = -1;
 static pid_t web_pid = -1;
 static int log_fd = -1;
 
-static const char *kSlatePageURL = "http://127.0.0.1:3847";
+/* Main keeps the original ports. Beta uses a different pair so the two apps can run together. */
+enum {
+  kSlateMainWebPort = 3847,
+  kSlateMainApiPort = 3848,
+  kSlateBetaWebPort = 3857,
+  kSlateBetaApiPort = 3858,
+};
+
+static void wait_until_exited(pid_t pid) {
+  if (pid <= 0) return;
+  for (int attempt = 0; attempt < 50; attempt++) {
+    int status = 0;
+    pid_t reaped = waitpid(pid, &status, WNOHANG);
+    if (reaped == pid || (reaped < 0 && errno == ECHILD)) return;
+    usleep(100000);
+  }
+  kill(pid, SIGKILL);
+  kill(-pid, SIGKILL);
+  waitpid(pid, NULL, 0);
+}
 
 static void stop_servers(void) {
-  if (api_pid > 0) kill(api_pid, SIGTERM);
-  if (web_pid > 0) kill(web_pid, SIGTERM);
-  for (int attempt = 0; attempt < 20; attempt++) {
-    int status = 0;
-    pid_t reaped = waitpid(-1, &status, WNOHANG);
-    if (reaped <= 0) break;
+  if (api_pid > 0) {
+    kill(api_pid, SIGTERM);
+    kill(-api_pid, SIGTERM);
   }
+  if (web_pid > 0) {
+    kill(web_pid, SIGTERM);
+    kill(-web_pid, SIGTERM);
+  }
+  wait_until_exited(api_pid);
+  wait_until_exited(web_pid);
+  api_pid = -1;
+  web_pid = -1;
 }
 
 @interface SlateAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
@@ -136,19 +160,75 @@ static int wait_port(int port) {
   return -1;
 }
 
-static pid_t start_child(const char *node, const char *cwd, const char *script, int child_log) {
-  pid_t pid = fork();
-  if (pid != 0) return pid;
-  if (chdir(cwd) != 0) _exit(127);
-  if (child_log >= 0) {
-    dup2(child_log, STDOUT_FILENO);
-    dup2(child_log, STDERR_FILENO);
+static void ports_for_channel(const char *channel, int *web_port, int *api_port) {
+  if (strcmp(channel, "beta") == 0) {
+    *web_port = kSlateBetaWebPort;
+    *api_port = kSlateBetaApiPort;
+    return;
   }
-  execl(node, node, script, (char *)NULL);
-  _exit(127);
+  *web_port = kSlateMainWebPort;
+  *api_port = kSlateMainApiPort;
 }
 
-static void present_slate_window(NSString *title) {
+/* A listener is ours only when /updates names this app's channel. */
+static int api_reports_channel(int port, const char *channel) {
+  char marker[64];
+  char other_marker[64];
+  const char *other = strcmp(channel, "beta") == 0 ? "main" : "beta";
+  snprintf(marker, sizeof(marker), "\"channel\":\"%s\"", channel);
+  snprintf(other_marker, sizeof(other_marker), "\"channel\":\"%s\"", other);
+  for (int attempt = 0; attempt < 20; attempt++) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address;
+    char body[8192];
+    size_t used = 0;
+    const char request[] = "GET /updates HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if (fd < 0) return 0;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+      close(fd);
+      usleep(100000);
+      continue;
+    }
+    if (send(fd, request, sizeof(request) - 1, 0) < 0) {
+      close(fd);
+      usleep(100000);
+      continue;
+    }
+    while (used + 1 < sizeof(body)) {
+      ssize_t got = recv(fd, body + used, sizeof(body) - 1 - used, 0);
+      if (got <= 0) break;
+      used += (size_t)got;
+    }
+    body[used] = '\0';
+    close(fd);
+    if (strstr(body, marker) != NULL && strstr(body, other_marker) == NULL) return 1;
+    usleep(100000);
+  }
+  return 0;
+}
+
+static pid_t start_child(const char *node, const char *cwd, const char *script, int child_log) {
+  pid_t pid = fork();
+  if (pid < 0) return pid;
+  if (pid == 0) {
+    setpgid(0, 0);
+    if (chdir(cwd) != 0) _exit(127);
+    if (child_log >= 0) {
+      dup2(child_log, STDOUT_FILENO);
+      dup2(child_log, STDERR_FILENO);
+    }
+    execl(node, node, script, (char *)NULL);
+    _exit(127);
+  }
+  setpgid(pid, pid);
+  return pid;
+}
+
+static void present_slate_window(NSString *title, const char *page_url) {
   @autoreleasepool {
     NSApplication *app = [NSApplication sharedApplication];
     SlateAppDelegate *delegate = [SlateAppDelegate new];
@@ -182,7 +262,7 @@ static void present_slate_window(NSString *title) {
     WKWebView *webView = [[WKWebView alloc] initWithFrame:frame];
     [webView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
     [window setContentView:webView];
-    NSURL *page = [NSURL URLWithString:[NSString stringWithUTF8String:kSlatePageURL]];
+    NSURL *page = [NSURL URLWithString:[NSString stringWithUTF8String:page_url]];
     [webView loadRequest:[NSURLRequest requestWithURL:page]];
 
     [window makeKeyAndOrderFront:nil];
@@ -208,8 +288,14 @@ int main(void) {
   char support[PATH_MAX];
   char db_path[PATH_MAX];
   char log_path[PATH_MAX];
+  char page_url[64];
+  char api_port_text[16];
+  char web_port_text[16];
+  char api_origin[64];
   const char *home;
   const char *support_name;
+  int web_port = 0;
+  int api_port = 0;
   uint32_t size = sizeof(executable);
 
   if (_NSGetExecutablePath(executable, &size) != 0 || realpath(executable, resolved) == NULL) return 1;
@@ -228,30 +314,41 @@ int main(void) {
   home = getenv("HOME");
   if (home == NULL || home[0] == '\0') home = "/tmp";
   support_name = strcmp(channel, "beta") == 0 ? "Slate Beta" : "Slate";
+  ports_for_channel(channel, &web_port, &api_port);
+  if (port_open(web_port) || port_open(api_port)) {
+    fprintf(stderr, "%s cannot start because its own local port is already in use.\n", support_name);
+    return 1;
+  }
   snprintf(support, sizeof(support), "%s/Library/Application Support/%s", home, support_name);
   mkdir_p(support);
   snprintf(db_path, sizeof(db_path), "%s/slate.sqlite", support);
   snprintf(log_path, sizeof(log_path), "%s/slate.log", support);
+  snprintf(page_url, sizeof(page_url), "http://127.0.0.1:%d", web_port);
+  snprintf(api_port_text, sizeof(api_port_text), "%d", api_port);
+  snprintf(web_port_text, sizeof(web_port_text), "%d", web_port);
+  snprintf(api_origin, sizeof(api_origin), "http://127.0.0.1:%d", api_port);
   setenv("SLATE_CHANNEL", channel, 1);
   setenv("SLATE_RELEASE", "1", 1);
   setenv("SLATE_DB_PATH", db_path, 1);
-  setenv("SLATE_API_PORT", "3848", 1);
+  setenv("SLATE_API_PORT", api_port_text, 1);
+  setenv("SLATE_API_ORIGIN", api_origin, 1);
   setenv("NEXT_TELEMETRY_DISABLED", "1", 1);
   /* The traced web server reads these. The API keeps its own port. */
   setenv("HOSTNAME", "127.0.0.1", 1);
-  setenv("PORT", "3847", 1);
+  setenv("PORT", web_port_text, 1);
 
   /* Start the servers before AppKit. Forking after the GUI is unsafe. */
   log_fd = open(log_path, O_CREAT | O_WRONLY | O_APPEND, 0644);
   api_pid = start_child(node, app_root, "apps/api/dist/server.js", log_fd);
   web_pid = start_child(node, web_cwd, web_script, log_fd);
   if (api_pid < 0 || web_pid < 0) return 1;
-  if (wait_port(3848) != 0 || wait_port(3847) != 0) {
+  if (wait_port(api_port) != 0 || wait_port(web_port) != 0 || !api_reports_channel(api_port, channel)) {
+    fprintf(stderr, "%s did not start its own server.\n", support_name);
     stop_servers();
     return 1;
   }
 
-  present_slate_window([NSString stringWithUTF8String:support_name]);
+  present_slate_window([NSString stringWithUTF8String:support_name], page_url);
   stop_servers();
   if (log_fd >= 0) close(log_fd);
   return 0;
