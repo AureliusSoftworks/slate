@@ -14,6 +14,8 @@ The Author runs from the composer. A submit writes resolved prose onto the canva
 
 Each project keeps a narrative contract map on the open section. Paragraphs are chunks. Shared words and writer facts are the links. The map updates when the prose changes. A writer can store key:value facts and upload a file. The file becomes a data block, and uploading a changed file with the same name replaces that block.
 
+Voice is a settings switch. When it is on, canvas edits and composer dumps are kept as local samples across projects. The Author copies the writer’s usual ending punctuation from those samples. The Proofreader leaves a token alone when the writer repeats it. This checkout has no vector store, and neither agent calls a style model.
+
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
 
 Drafts and revisions in this session come from a local deterministic composer (`slate-deterministic-composer`). They stay proposals until you accept them. They are not a hosted prose model.

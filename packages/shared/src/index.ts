@@ -78,6 +78,15 @@ export {
 } from "./signIn.js";
 export type { SlateDeviceSignIn } from "./signIn.js";
 export { projectSlateContractMap, slateFileDataBlock } from "./contracts.js";
+export {
+  SLATE_VOICE_LOCAL_NOTE,
+  SLATE_VOICE_SAMPLE_LIMIT,
+  SLATE_VOICE_VECTOR_STORE,
+  shapeSlateAuthorVoice,
+  slateVoiceEnding,
+  slateVoiceKeepsToken,
+} from "./voice.js";
+export type { SlateVoiceSample } from "./voice.js";
 export type {
   SlateContractChunk,
   SlateContractFact,

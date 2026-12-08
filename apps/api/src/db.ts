@@ -112,6 +112,20 @@ export function openSlateDatabase(path: string): DatabaseSync {
       PRIMARY KEY (owner_id, project_id, name)
     );
 
+    CREATE TABLE IF NOT EXISTS voice_settings (
+      owner_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS voice_samples (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS assistant_rules (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,

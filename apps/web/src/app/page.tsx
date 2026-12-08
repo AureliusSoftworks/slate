@@ -419,7 +419,9 @@ function Desk({
     setError(null);
     try {
       const body = await api<{
-        reading: { lane: "clear" } | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string };
+        reading:
+          | { lane: "clear"; note?: string }
+          | { lane: "recommender" | "proofreader"; from: string; to: string; bracket?: string };
         applied: boolean;
         project: Project;
       }>(`/api/projects/${project.id}/proofread`, {
@@ -429,7 +431,9 @@ function Desk({
       onChange(body.project);
       if (body.applied || body.reading.lane === "clear") {
         setProof(null);
-        if (body.reading.lane === "clear") setError("Nothing to correct in that selection.");
+        if (body.reading.lane === "clear") {
+          setError(body.reading.note ?? "Nothing to correct in that selection.");
+        }
         return;
       }
       setProof(body.reading);
@@ -1099,11 +1103,28 @@ function AssistantPanel({
 
 function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [permission, setPermission] = useState("ask");
+  const [voice, setVoice] = useState<{
+    enabled: boolean;
+    sampleCount: number;
+    projectCount: number;
+    vectorStore: boolean;
+    note: string;
+  } | null>(null);
   useEffect(() => {
     api<{ defaultPermission: string }>("/api/proofreader/settings")
       .then((body) => setPermission(body.defaultPermission))
       .catch(() => setPermission("ask"));
+    api<NonNullable<typeof voice>>("/api/voice").then(setVoice).catch(() => setVoice(null));
   }, []);
+
+  async function toggleVoice(enabled: boolean) {
+    const next = await api<NonNullable<typeof voice>>("/api/voice", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+    setVoice(next);
+  }
+
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <div className="row">
@@ -1111,6 +1132,21 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>Close</button>
       </div>
       <p className="empty">Proofreader default from custom.toml: {permission}</p>
+      <label>
+        <input
+          type="checkbox"
+          aria-label="Learn voice across projects"
+          checked={voice?.enabled ?? false}
+          onChange={(event) => void toggleVoice(event.target.checked)}
+        />
+        Learn voice across projects
+      </label>
+      <p className="empty">{voice?.note ?? "Voice is a local sample log."}</p>
+      {voice ? (
+        <p className="empty">
+          {voice.sampleCount} samples · {voice.projectCount} projects · vector store {voice.vectorStore ? "yes" : "no"}
+        </p>
+      ) : null}
       <ProviderAccess />
     </div>
   );

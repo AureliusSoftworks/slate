@@ -13,6 +13,9 @@ import {
   workingTitleFromSpark,
   authorSlateComposer,
   followSlatePage,
+  SLATE_VOICE_LOCAL_NOTE,
+  SLATE_VOICE_SAMPLE_LIMIT,
+  SLATE_VOICE_VECTOR_STORE,
   projectSlateContractMap,
   slateFileDataBlock,
   interpretSlateAssistant,
@@ -25,6 +28,7 @@ import {
   type SlateContractFact,
   type SlateContractFile,
   type SlateContractMap,
+  type SlateVoiceSample,
   type SlateProofPermission,
   type SlateProofreading,
   type SlateDirectionScope,
@@ -647,7 +651,12 @@ export function saveSectionProse(
   ownerId: string,
   projectId: string,
   sectionId: string,
-  input: { expectedRevision: number; prose: string; lockedRanges?: SlateLockedRange[] },
+  input: {
+    expectedRevision: number;
+    prose: string;
+    lockedRanges?: SlateLockedRange[];
+    recordVoice?: boolean;
+  },
 ): SlateSectionRecord {
   const current = sectionRow(db, ownerId, projectId, sectionId);
   assertTextOmitsProviderSecrets(db, ownerId, input.prose, "manuscript");
@@ -705,6 +714,9 @@ export function saveSectionProse(
     });
   }
   touchProject(db, ownerId, projectId);
+  if (input.recordVoice && hashes.prose !== current.prose) {
+    rememberVoiceSample(db, ownerId, projectId, "canvas", hashes.prose);
+  }
   return sectionFromRow(sectionRow(db, ownerId, projectId, sectionId));
 }
 
@@ -1024,7 +1036,9 @@ export function authorFromComposer(
   }
   assertTextOmitsProviderSecrets(db, ownerId, input.composer, "composer");
   const section = sectionRow(db, ownerId, projectId, input.sectionId);
-  const result = authorSlateComposer(input.composer, 0);
+  const voice = readVoice(db, ownerId);
+  rememberVoiceSample(db, ownerId, projectId, "composer", input.composer);
+  const result = authorSlateComposer(input.composer, 0, voice);
   if (result.kind === "question") {
     return { result, project: getProject(db, ownerId, projectId) };
   }
@@ -1075,7 +1089,7 @@ export function proofreadSectionSelection(
     );
   }
   const section = sectionRow(db, ownerId, projectId, input.sectionId);
-  const reading = proofreadSlateSelection(input.selection);
+  const reading = proofreadSlateSelection(input.selection, undefined, readVoice(db, ownerId));
   if (reading.lane === "clear") {
     return { reading, applied: false, project: getProject(db, ownerId, projectId) };
   }
@@ -1254,6 +1268,77 @@ export function prepareRemoteModelCall(
 /** Redacts stored secrets from an export or transcript string. */
 export function redactOwnedSecrets(db: DatabaseSync, ownerId: string, text: string): string {
   return redactSlateSecrets(text, storedProviderSecrets(db, ownerId));
+}
+
+function readVoice(
+  db: DatabaseSync,
+  ownerId: string,
+): { enabled: boolean; samples: SlateVoiceSample[] } {
+  const setting = db
+    .prepare(`SELECT enabled FROM voice_settings WHERE owner_id = ?`)
+    .get(ownerId) as { enabled: number } | undefined;
+  const rows = db
+    .prepare(
+      `SELECT project_id, text FROM voice_samples WHERE owner_id = ? ORDER BY created_at ASC`,
+    )
+    .all(ownerId) as Array<{ project_id: string; text: string }>;
+  return {
+    enabled: setting?.enabled === 1,
+    samples: rows.map((row) => ({ projectId: row.project_id, text: row.text })),
+  };
+}
+
+export function voiceStatus(db: DatabaseSync, ownerId: string): {
+  enabled: boolean;
+  sampleCount: number;
+  projectCount: number;
+  vectorStore: false;
+  note: string;
+} {
+  const voice = readVoice(db, ownerId);
+  const projectCount = new Set(voice.samples.map((sample) => sample.projectId)).size;
+  return {
+    enabled: voice.enabled,
+    sampleCount: voice.samples.length,
+    projectCount,
+    vectorStore: SLATE_VOICE_VECTOR_STORE,
+    note: voice.enabled
+      ? `Voice is on. ${voice.samples.length} local samples. ${SLATE_VOICE_LOCAL_NOTE}`
+      : `Voice is off. ${SLATE_VOICE_LOCAL_NOTE}`,
+  };
+}
+
+export function setVoiceEnabled(db: DatabaseSync, ownerId: string, enabled: boolean): ReturnType<typeof voiceStatus> {
+  db.prepare(
+    `INSERT INTO voice_settings (owner_id, enabled) VALUES (?, ?)
+     ON CONFLICT(owner_id) DO UPDATE SET enabled = excluded.enabled`,
+  ).run(ownerId, enabled ? 1 : 0);
+  return voiceStatus(db, ownerId);
+}
+
+function rememberVoiceSample(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  source: "canvas" | "composer",
+  text: string,
+): void {
+  const voice = readVoice(db, ownerId);
+  if (!voice.enabled) return;
+  const sample = text.trim().slice(0, 500);
+  if (!sample) return;
+  db.prepare(
+    `INSERT INTO voice_samples (id, owner_id, project_id, source, text, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(randomUUID(), ownerId, projectId, source, sample, nowIso());
+  const extra = db
+    .prepare(
+      `SELECT id FROM voice_samples WHERE owner_id = ? ORDER BY created_at DESC`,
+    )
+    .all(ownerId) as Array<{ id: string }>;
+  for (const row of extra.slice(SLATE_VOICE_SAMPLE_LIMIT)) {
+    db.prepare(`DELETE FROM voice_samples WHERE id = ?`).run(row.id);
+  }
 }
 
 export function setDirectionScope(

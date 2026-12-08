@@ -27,6 +27,8 @@ import {
   listProviderAccess,
   prepareRemoteModelCall,
   projectContracts,
+  setVoiceEnabled,
+  voiceStatus,
   saveContractFact,
   saveContractFile,
   recordExternalSubscription,
@@ -187,6 +189,18 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
         send(response, 200, { defaultPermission: parseSlateProofDefault(toml) });
         return;
       }
+      if (url.pathname === "/voice" && method === "GET") {
+        send(response, 200, voiceStatus(db, owner));
+        return;
+      }
+      if (url.pathname === "/voice" && method === "PUT") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.enabled !== "boolean") {
+          throw new SlateHttpError(400, "invalid_body", "Voice needs enabled true or false.");
+        }
+        send(response, 200, setVoiceEnabled(db, owner, body.enabled));
+        return;
+      }
       if (method === "GET" && url.pathname === "/providers") {
         send(response, 200, { providers: listProviderAccess(db, owner) });
         return;
@@ -319,6 +333,7 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           {
             expectedRevision: body.expectedRevision,
             prose: body.prose,
+            recordVoice: true,
             lockedRanges: Array.isArray(body.lockedRanges)
               ? (body.lockedRanges as never)
               : undefined,

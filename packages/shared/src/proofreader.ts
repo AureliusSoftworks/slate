@@ -1,4 +1,5 @@
 import { SLATE_RECOMMENDER_MAX_CHARACTERS } from "./constants.js";
+import { SLATE_VOICE_LOCAL_NOTE, slateVoiceKeepsToken, type SlateVoiceSample } from "./voice.js";
 
 /** Small local fixes. These are proposals, not a remote model. */
 export const SLATE_PROOF_FIXES = Object.freeze([
@@ -22,7 +23,7 @@ export type SlateProofreading =
       from: string;
       to: string;
     }
-  | { lane: "clear" };
+  | { lane: "clear"; note?: string };
 
 function applyFixes(text: string): { next: string; from: string; to: string } | null {
   for (const fix of SLATE_PROOF_FIXES) {
@@ -43,11 +44,18 @@ function applyFixes(text: string): { next: string; from: string; to: string } | 
 export function proofreadSlateSelection(
   selection: string,
   maxCharacters = SLATE_RECOMMENDER_MAX_CHARACTERS,
+  voice: { enabled: boolean; samples: readonly SlateVoiceSample[] } = { enabled: false, samples: [] },
 ): SlateProofreading {
   const text = selection;
   if (!text.trim()) return { lane: "clear" };
   const fix = applyFixes(text);
   if (!fix || fix.next === text) return { lane: "clear" };
+  if (slateVoiceKeepsToken(fix.from, voice.samples, voice.enabled)) {
+    return {
+      lane: "clear",
+      note: `Proofreader left “${fix.from}” because you repeat it in other projects. ${SLATE_VOICE_LOCAL_NOTE}`,
+    };
+  }
   if (text.length <= maxCharacters) {
     return {
       lane: "recommender",

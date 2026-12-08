@@ -1,3 +1,4 @@
+import { shapeSlateAuthorVoice, type SlateVoiceSample } from "./voice.js";
 import { SLATE_WILDCARD_CATALOG, resolveSlateSpark } from "./wildcards.js";
 
 export interface SlateAuthorQuestion {
@@ -7,8 +8,8 @@ export interface SlateAuthorQuestion {
 }
 
 export type SlateAuthorResult =
-  | { kind: "prose"; prose: string }
-  | { kind: "question"; question: SlateAuthorQuestion };
+  | { kind: "prose"; prose: string; voiceNote: string }
+  | { kind: "question"; question: SlateAuthorQuestion; voiceNote: string };
 
 const UNKNOWN_TOKEN = /\{([A-Z][A-Z0-9_]*)\}/g;
 
@@ -23,11 +24,19 @@ function closed(value: string): string {
  * Known `{TOKENS}` resolve here, after submit. Ambiguity stays a question
  * instead of a guessed paragraph. This does not call a model.
  */
-export function authorSlateComposer(composer: string, roll = 0): SlateAuthorResult {
+export function authorSlateComposer(
+  composer: string,
+  roll = 0,
+  voice: { enabled: boolean; samples: readonly SlateVoiceSample[] } = { enabled: false, samples: [] },
+): SlateAuthorResult {
   const trimmed = composer.trim();
+  const voiceNote = voice.enabled
+    ? shapeSlateAuthorVoice("", voice.samples, true).note
+    : "Voice is off.";
   if (!trimmed) {
     return {
       kind: "question",
+      voiceNote,
       question: {
         prompt: "The composer is empty. What should the Author write?",
         choices: [],
@@ -45,6 +54,7 @@ export function authorSlateComposer(composer: string, roll = 0): SlateAuthorResu
         prompt: `What should {${unknown[1]}} stand for in this passage?`,
         choices: [],
       },
+      voiceNote,
     };
   }
 
@@ -62,6 +72,7 @@ export function authorSlateComposer(composer: string, roll = 0): SlateAuthorResu
         prompt: "Which direction should the Author follow?",
         choices: [alternatives[1]!.trim(), alternatives[2]!.trim()],
       },
+      voiceNote,
     };
   }
 
@@ -69,9 +80,11 @@ export function authorSlateComposer(composer: string, roll = 0): SlateAuthorResu
     return {
       kind: "question",
       question: { prompt: trimmed, choices: [] },
+      voiceNote,
     };
   }
 
   const resolved = resolveSlateSpark(trimmed, roll).resolved;
-  return { kind: "prose", prose: closed(resolved) };
+  const shaped = shapeSlateAuthorVoice(closed(resolved), voice.samples, voice.enabled);
+  return { kind: "prose", prose: shaped.prose, voiceNote: shaped.note };
 }
