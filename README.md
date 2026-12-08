@@ -12,6 +12,8 @@ The Proofreader keeps a correction as a proposal until Allow, Always this projec
 
 The Author runs from the composer. A submit writes resolved prose onto the canvas. Known `{PLACE}`-style tokens apply as you type on the canvas, and again when the composer is submitted. If the dump is ambiguous, the Author asks with a question card on the canvas. With no stored key or sign-in, that submit fails in the open and does not invent prose.
 
+Each project keeps a narrative contract map on the open section. Paragraphs are chunks. Shared words and writer facts are the links. The map updates when the prose changes. A writer can store key:value facts and upload a file. The file becomes a data block, and uploading a changed file with the same name replaces that block.
+
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
 
 Drafts and revisions in this session come from a local deterministic composer (`slate-deterministic-composer`). They stay proposals until you accept them. They are not a hosted prose model.

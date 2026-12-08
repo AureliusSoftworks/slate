@@ -113,6 +113,14 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   padding: 0.9rem 1rem 1.1rem; box-shadow: 0 12px 40px rgb(36 28 22 / 12%);
 }
 .settings h2 { font-family: var(--text); font-weight: 500; margin: 0; }
+.contract-map { margin-top: 1.5rem; display: grid; gap: 0.45rem; }
+.contract-map h3 { font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.contract-blocks { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.contract-blocks article {
+  width: 11rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 0.45rem;
+  background: var(--chrome); font-size: 0.85rem;
+}
+.contract-map form { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .assistant-log { display: grid; gap: 0.45rem; max-height: 16rem; overflow: auto; }
 .whiteboard {
   position: fixed; inset: 0; z-index: 5; display: grid;

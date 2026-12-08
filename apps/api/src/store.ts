@@ -13,6 +13,8 @@ import {
   workingTitleFromSpark,
   authorSlateComposer,
   followSlatePage,
+  projectSlateContractMap,
+  slateFileDataBlock,
   interpretSlateAssistant,
   assertSlateProviderAccess,
   proofreadSlateSelection,
@@ -20,6 +22,9 @@ import {
   composeDeterministicRevision,
   redactSlateSecrets,
   type SlateAuthorResult,
+  type SlateContractFact,
+  type SlateContractFile,
+  type SlateContractMap,
   type SlateProofPermission,
   type SlateProofreading,
   type SlateDirectionScope,
@@ -1261,4 +1266,78 @@ export function setDirectionScope(
   db.prepare(
     `UPDATE projects SET direction_scope = ? WHERE id = ? AND owner_id = ?`,
   ).run(scope, projectId, ownerId);
+}
+
+function contractFacts(db: DatabaseSync, ownerId: string, projectId: string): SlateContractFact[] {
+  const rows = db
+    .prepare(
+      `SELECT fact_key, fact_value FROM contract_facts
+        WHERE owner_id = ? AND project_id = ? ORDER BY fact_key`,
+    )
+    .all(ownerId, projectId) as Array<{ fact_key: string; fact_value: string }>;
+  return rows.map((row) => ({ key: row.fact_key, value: row.fact_value }));
+}
+
+function contractFiles(db: DatabaseSync, ownerId: string, projectId: string): SlateContractFile[] {
+  const rows = db
+    .prepare(
+      `SELECT name, content_hash, data_block FROM contract_files
+        WHERE owner_id = ? AND project_id = ? ORDER BY name`,
+    )
+    .all(ownerId, projectId) as Array<{ name: string; content_hash: string; data_block: string }>;
+  return rows.map((row) => ({
+    name: row.name,
+    contentHash: row.content_hash,
+    dataBlock: row.data_block,
+  }));
+}
+
+export function projectContracts(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  sectionId: string,
+): SlateContractMap & { facts: SlateContractFact[]; files: SlateContractFile[] } {
+  const section = sectionRow(db, ownerId, projectId, sectionId);
+  const facts = contractFacts(db, ownerId, projectId);
+  const files = contractFiles(db, ownerId, projectId);
+  return { ...projectSlateContractMap({ prose: section.prose, facts, files }), facts, files };
+}
+
+export function saveContractFact(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  fact: SlateContractFact,
+): void {
+  readProjectRow(db, ownerId, projectId);
+  const key = fact.key.trim();
+  const value = fact.value.trim();
+  if (!key || !value) {
+    throw new SlateHttpError(400, "invalid_fact", "A contract fact needs a key and a value.");
+  }
+  db.prepare(
+    `INSERT INTO contract_facts (owner_id, project_id, fact_key, fact_value)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(owner_id, project_id, fact_key) DO UPDATE SET fact_value = excluded.fact_value`,
+  ).run(ownerId, projectId, key, value);
+}
+
+export function saveContractFile(
+  db: DatabaseSync,
+  ownerId: string,
+  projectId: string,
+  name: string,
+  contents: string,
+): SlateContractFile {
+  readProjectRow(db, ownerId, projectId);
+  const file = slateFileDataBlock(name.trim(), contents);
+  if (!file.name) throw new SlateHttpError(400, "invalid_file", "A contract file needs a name.");
+  db.prepare(
+    `INSERT INTO contract_files (owner_id, project_id, name, content_hash, data_block)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(owner_id, project_id, name)
+     DO UPDATE SET content_hash = excluded.content_hash, data_block = excluded.data_block`,
+  ).run(ownerId, projectId, file.name, file.contentHash, file.dataBlock);
+  return file;
 }

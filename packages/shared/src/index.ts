@@ -77,6 +77,14 @@ export {
   slateSubscriptionSignIn,
 } from "./signIn.js";
 export type { SlateDeviceSignIn } from "./signIn.js";
+export { projectSlateContractMap, slateFileDataBlock } from "./contracts.js";
+export type {
+  SlateContractChunk,
+  SlateContractFact,
+  SlateContractFile,
+  SlateContractLink,
+  SlateContractMap,
+} from "./contracts.js";
 export { authorSlateComposer } from "./author.js";
 export type { SlateAuthorQuestion, SlateAuthorResult } from "./author.js";
 export {

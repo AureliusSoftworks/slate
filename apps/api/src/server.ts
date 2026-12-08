@@ -26,6 +26,9 @@ import {
   listProjects,
   listProviderAccess,
   prepareRemoteModelCall,
+  projectContracts,
+  saveContractFact,
+  saveContractFile,
   recordExternalSubscription,
   proofreadSectionSelection,
   resolveProposal,
@@ -322,6 +325,37 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
           },
         );
         send(response, 200, { section });
+        return;
+      }
+      const contractMatch = url.pathname.match(/^\/projects\/([^/]+)\/contracts$/);
+      if (contractMatch && method === "GET") {
+        const sectionId = url.searchParams.get("sectionId");
+        if (!sectionId) throw new SlateHttpError(400, "invalid_body", "Contracts need a section.");
+        send(response, 200, projectContracts(db, owner, decodeURIComponent(contractMatch[1]!), sectionId));
+        return;
+      }
+      const factMatch = url.pathname.match(/^\/projects\/([^/]+)\/contracts\/facts$/);
+      if (factMatch && method === "PUT") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.key !== "string" || typeof body.value !== "string") {
+          throw new SlateHttpError(400, "invalid_fact", "A contract fact needs a key and a value.");
+        }
+        saveContractFact(db, owner, decodeURIComponent(factMatch[1]!), {
+          key: body.key,
+          value: body.value,
+        });
+        send(response, 200, { ok: true });
+        return;
+      }
+      const fileMatch = url.pathname.match(/^\/projects\/([^/]+)\/contracts\/files$/);
+      if (fileMatch && method === "POST") {
+        const body = asRecord(await readJson(request));
+        if (typeof body.name !== "string" || typeof body.contents !== "string") {
+          throw new SlateHttpError(400, "invalid_file", "A contract file needs a name and contents.");
+        }
+        send(response, 200, {
+          file: saveContractFile(db, owner, decodeURIComponent(fileMatch[1]!), body.name, body.contents),
+        });
         return;
       }
       const assistantMatch = url.pathname.match(/^\/projects\/([^/]+)\/assistant$/);

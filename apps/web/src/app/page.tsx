@@ -600,6 +600,7 @@ function Desk({
                     }}
                     onSave={(prose) => saveProse(prose, section.revision)}
                   />
+                  <ContractMap projectId={project.id} sectionId={section.id} prose={section.prose} />
                   {proof ? (
                     <div className="proposal" role="group" aria-label="Proofreading proposal">
                       <h3>{proof.lane === "recommender" ? "Recommender" : "Proofreader"}</h3>
@@ -769,6 +770,98 @@ function ProviderAccess() {
           onProviders={setProviders}
         />
       ))}
+    </div>
+  );
+}
+
+function ContractMap({
+  projectId,
+  sectionId,
+  prose,
+}: {
+  projectId: string;
+  sectionId: string;
+  prose: string;
+}) {
+  const [map, setMap] = useState<{
+    chunks: Array<{ id: string; text: string }>;
+    links: Array<{ from: string; to: string; reason: string }>;
+    keywords: string[];
+    facts: Array<{ key: string; value: string }>;
+    files: Array<{ name: string; contentHash: string; dataBlock: string }>;
+  } | null>(null);
+  const [factKey, setFactKey] = useState("");
+  const [factValue, setFactValue] = useState("");
+
+  async function refresh() {
+    const next = await api<NonNullable<typeof map>>(
+      `/api/projects/${projectId}/contracts?sectionId=${encodeURIComponent(sectionId)}`,
+    );
+    setMap(next);
+  }
+
+  useEffect(() => {
+    refresh().catch(() => setMap(null));
+  }, [projectId, sectionId, prose]);
+
+  async function saveFact(event: FormEvent) {
+    event.preventDefault();
+    await api(`/api/projects/${projectId}/contracts/facts`, {
+      method: "PUT",
+      body: JSON.stringify({ key: factKey, value: factValue }),
+    });
+    setFactKey("");
+    setFactValue("");
+    await refresh();
+  }
+
+  async function upload(file: File) {
+    const contents = await file.text();
+    await api(`/api/projects/${projectId}/contracts/files`, {
+      method: "POST",
+      body: JSON.stringify({ name: file.name, contents }),
+    });
+    await refresh();
+  }
+
+  if (!map) return null;
+  return (
+    <div className="contract-map" aria-label="Narrative contracts">
+      <h3>Contracts</h3>
+      <div className="contract-blocks">
+        {map.chunks.length === 0 ? <p className="empty">No chunks yet.</p> : null}
+        {map.chunks.map((chunk) => (
+          <article key={chunk.id}>
+            <span className="kind">{chunk.id}</span>
+            <p>{chunk.text}</p>
+          </article>
+        ))}
+      </div>
+      {map.links.map((link) => (
+        <p key={`${link.from}-${link.to}-${link.reason}`} className="empty">
+          {link.from} → {link.to} · {link.reason}
+        </p>
+      ))}
+      {map.keywords.length > 0 ? <p className="empty">Keywords: {map.keywords.join(", ")}</p> : null}
+      {map.facts.map((fact) => (
+        <p key={fact.key}>{fact.key}: {fact.value}</p>
+      ))}
+      {map.files.map((file) => (
+        <p key={file.name} className="empty">{file.name}: {file.dataBlock}</p>
+      ))}
+      <form onSubmit={(event) => void saveFact(event)}>
+        <input aria-label="Fact key" value={factKey} onChange={(event) => setFactKey(event.target.value)} placeholder="Secret murderer" />
+        <input aria-label="Fact value" value={factValue} onChange={(event) => setFactValue(event.target.value)} placeholder="Nigel Simmons" />
+        <button type="submit">Save fact</button>
+      </form>
+      <input
+        aria-label="Contract file"
+        type="file"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void upload(file);
+        }}
+      />
     </div>
   );
 }
