@@ -1,6 +1,16 @@
 # Slate
 
-The AI writes. The writer directs.
+Slate is a local prose studio where the writer stays in charge.
+
+The page is a manuscript. A canvas holds the prose, a composer sits under it, and an assistant sits beside the composer. The writer talks, dumps, and directs. The AI drafts, questions, and proposes. Nothing reaches the manuscript until the writer accepts it.
+
+Author turns a brain-dump into canvas prose, including live tokens like {THIS}, and waits for acceptance. Proofreader suggests spelling, direction, and loophole fixes, and applies them only after approval. The assistant follows the writing, nudges a long pause, and can open a whiteboard, but it never edits the page. At the start of a project, Spark can talk through a direction the way an IDE talks through a plan, and still writes nothing until that direction is accepted.
+
+Each project keeps its own story memory: narrative contracts, facts, keywords, and files that stay attached to the work. Voice can follow the writer across projects. Keys and sign-in stay available from the assistant or from Settings, and stay off the page.
+
+Slate is a tool for making fiction, built to feel calm in the hand. The AI writes. The writer directs.
+
+## This session
 
 Slate is a local-first prose desk for one operator. This repository is the first usable session: a project shelf of cards, spark-or-import creation, a desk with a canvas, a composer under it, and an assistant beside it, a drafted scene as a proposal, accept and reject, direct autosave, and reopen.
 
