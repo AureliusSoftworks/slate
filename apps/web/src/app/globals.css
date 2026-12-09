@@ -1,14 +1,21 @@
+/* Desk surfaces, clearest first: sheet, composer, rail, ground. */
 :root {
   color-scheme: light;
-  --paper: #f3eee6;
+  --ground: #ddd4c8;
+  --paper: #fcf9f4;
+  --composer: #f1e2d0;
+  --rail: #e7e2d8;
   --ink: #241c16;
   --muted: #6d6258;
-  --line: #e2d9cc;
+  --line: #d4c9ba;
   --accent: #6e4b34;
-  --proposal: #f7f1d8;
+  --proposal: #f4ecd0;
   --danger: #8c3a32;
   --ok: #2f6b4f;
-  --chrome: #f7f3ec;
+  --chrome: #f3eee6;
+  --shade: #2c241c;
+  --shade-amount: 7%;
+  --surface: var(--paper);
   --ui: "Avenir Next", "Segoe UI", sans-serif;
   --text: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
   font-family: var(--ui);
@@ -16,25 +23,37 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #1c1916;
+  --ground: #0c0b0a;
+  --paper: #3a322b;
+  --composer: #2c231c;
+  --rail: #262320;
   --ink: #f3eadf;
   --muted: #b3a89c;
-  --line: #3a332c;
+  --line: #463f37;
   --accent: #e0b48a;
-  --proposal: #2a261c;
+  --proposal: #3a3426;
   --danger: #f0a097;
   --ok: #8dceb0;
-  --chrome: #161310;
+  --chrome: #1c1916;
+  --shade: #000;
+  --shade-amount: 28%;
+  --surface: var(--paper);
 }
 
 :root[data-theme="contrast"] {
+  --ground: #fff;
   --paper: #fff;
+  --composer: #fff;
+  --rail: #fff;
   --ink: #000;
   --muted: #222;
   --line: #000;
   --accent: #000;
   --proposal: #fff4a8;
   --chrome: #fff;
+  --shade: #000;
+  --shade-amount: 0%;
+  --surface: var(--paper);
 }
 
 :root[data-motion="reduce"] * {
@@ -43,7 +62,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); }
+html, body { margin: 0; min-height: 100%; background: var(--ground); color: var(--ink); }
 button, input, textarea, select { font: inherit; color: inherit; }
 button {
   background: transparent;
@@ -57,10 +76,11 @@ button.quiet { color: var(--muted); padding: 0.1rem 0.35rem; }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 a { color: inherit; }
 
-.shell { min-height: 100vh; display: flex; flex-direction: column; }
+.shell { min-height: 100vh; display: flex; flex-direction: column; background: var(--ground); }
 .topbar {
   display: flex; justify-content: space-between; align-items: center; gap: 1rem;
   padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--chrome);
+  --surface: var(--chrome);
 }
 .brand { font-family: var(--text); font-weight: 500; font-size: 1.15rem; }
 .brand small { display: block; font-family: var(--ui); font-weight: 400; color: var(--muted); font-size: 0.78rem; margin-top: 0.1rem; }
@@ -71,7 +91,10 @@ a { color: inherit; }
 
 .shelf { max-width: 64rem; margin: 0 auto; padding: 3.5rem 1.25rem 4rem; }
 .shelf-grid { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(18rem, 24rem); gap: 1.5rem; align-items: start; }
-.shelf-chat { border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.8rem; display: grid; gap: 0.45rem; }
+.shelf-chat {
+  border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.8rem; display: grid; gap: 0.45rem;
+  background: var(--chrome); --surface: var(--chrome);
+}
 .shelf-chat h2, .shelf-chat h3 { font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; margin: 0; }
 .shelf-session { display: grid; gap: 0.35rem; }
 .shelf h1 { font-family: var(--text); font-weight: 500; font-size: 2.6rem; margin: 0 0 0.4rem; }
@@ -80,6 +103,7 @@ a { color: inherit; }
 .card, .panel {
   background: var(--chrome); border: 1px solid var(--line); border-radius: 0.7rem;
   padding: 0.95rem 1.05rem; text-align: left; width: 100%;
+  --surface: var(--chrome);
 }
 .card { cursor: pointer; }
 .card strong { display: block; font-family: var(--text); font-size: 1.2rem; font-weight: 500; }
@@ -87,7 +111,8 @@ a { color: inherit; }
 .form { display: grid; gap: 0.75rem; margin-top: 1.25rem; }
 label { display: grid; gap: 0.35rem; font-size: 0.92rem; }
 input, textarea, select {
-  background: var(--paper); border: 1px solid var(--line); border-radius: 0.45rem; padding: 0.55rem 0.7rem;
+  background: color-mix(in srgb, var(--shade) var(--shade-amount), var(--surface, var(--paper)));
+  border: 1px solid var(--line); border-radius: 0.45rem; padding: 0.55rem 0.7rem;
 }
 textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-size: 1.05rem; }
 .row { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
@@ -99,13 +124,15 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   grid-template-columns: minmax(0, 1fr) 18.5rem;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
+  background: var(--ground);
 }
 .desk.focus { grid-template-columns: minmax(0, 1fr); }
 .desk.focus .assistant { display: none; }
 .assistant {
   grid-column: 2; grid-row: 1 / span 2;
   overflow: auto; padding: 1rem 0.9rem 1.4rem;
-  border-left: 1px solid var(--line); background: var(--chrome);
+  border-left: 1px solid var(--line); background: var(--rail);
+  --surface: var(--rail);
 }
 .assistant h2, .assistant h3 { font-family: var(--text); font-weight: 500; }
 .assistant h2 { font-size: 1.2rem; margin: 0 0 0.4rem; }
@@ -115,23 +142,31 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   position: fixed; top: 3.2rem; right: 1rem; z-index: 4; width: min(24rem, calc(100vw - 2rem));
   background: var(--chrome); border: 1px solid var(--line); border-radius: 0.7rem;
   padding: 0.9rem 1rem 1.1rem; box-shadow: 0 12px 40px rgb(36 28 22 / 12%);
+  --surface: var(--chrome);
 }
 .settings h2 { font-family: var(--text); font-weight: 500; margin: 0; }
-.spark { margin: 1rem 0; display: grid; gap: 0.45rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; }
+.spark {
+  margin: 1rem 0; display: grid; gap: 0.45rem; padding: 0.75rem;
+  border: 1px solid var(--line); border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--shade) var(--shade-amount), var(--surface));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shade) 16%, transparent);
+}
 .spark h3 { font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; margin: 0; }
 .contract-map { margin-top: 1.5rem; display: grid; gap: 0.45rem; }
 .contract-map h3 { font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .contract-blocks { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .contract-blocks article {
   width: 11rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 0.45rem;
-  background: var(--chrome); font-size: 0.85rem;
+  background: color-mix(in srgb, var(--shade) var(--shade-amount), var(--surface));
+  box-shadow: inset 0 1px 1px color-mix(in srgb, var(--shade) 12%, transparent);
+  font-size: 0.85rem;
 }
 .contract-map form { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .assistant-log { display: grid; gap: 0.45rem; max-height: 16rem; overflow: auto; }
 .whiteboard {
   position: fixed; inset: 0; z-index: 5; display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(16rem, 28rem);
-  background: var(--paper);
+  background: var(--ground);
 }
 .whiteboard .assistant { position: static; border-left: 0; border-right: 1px solid var(--line); }
 .whiteboard section { padding: 1.2rem; display: grid; align-content: start; gap: 0.6rem; }
@@ -139,20 +174,31 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
 .composer {
   grid-column: 1; grid-row: 2;
   border-top: 1px solid var(--line); padding: 0.75rem 1.1rem 0.9rem;
-  background: var(--chrome); display: grid; gap: 0.55rem;
+  background: var(--composer); display: grid; gap: 0.55rem;
+  --surface: var(--composer);
 }
 .composer textarea { min-height: 4.5rem; font-family: var(--ui); font-size: 0.95rem; }
-.canvas { overflow: auto; padding: 2.4rem 7vw 3rem; background: var(--paper); }
+.canvas { overflow: auto; padding: 2.4rem 7vw 3rem; background: var(--ground); --surface: var(--ground); }
 .manuscript {
   max-width: 38rem; margin: 0 auto; font-family: var(--text);
   font-size: 1.22rem; line-height: 1.6;
+  background: var(--paper);
+  --surface: var(--paper);
+  border-radius: 1px;
+  /* Extends the sheet into the existing gutter so the text measure stays put. */
+  box-shadow:
+    0 0 0 0.85rem var(--paper),
+    0 1px 0 color-mix(in srgb, var(--shade) 10%, transparent),
+    0 8px 20px color-mix(in srgb, var(--shade) 8%, transparent);
 }
 .manuscript h1 { font-weight: 500; font-size: 2rem; margin: 0.2rem 0 1rem; }
 .manuscript .ProseMirror { outline: none; min-height: 18rem; }
 .manuscript .ProseMirror p { margin: 0 0 1rem; }
 .proposal {
-  margin-top: 1.25rem; padding: 1rem 1.1rem; background: var(--proposal);
+  margin-top: 1.25rem; padding: 1rem 1.1rem;
+  background: color-mix(in srgb, var(--proposal) 68%, color-mix(in srgb, var(--shade) var(--shade-amount), var(--surface)));
   border-left: 3px solid var(--accent); font-family: var(--text);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shade) 18%, transparent);
 }
 .proposal h3 { margin: 0 0 0.45rem; font-family: var(--ui); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .composer .actions button:not(.primary) { border-color: var(--line); color: var(--ink); }
@@ -165,10 +211,29 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
 .tree button.item.active { border-color: var(--accent); background: var(--paper); }
 .quiet-row { margin: 0 0 0.35rem 0.15rem; }
 .kind { color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.reader { max-width: 40rem; margin: 0 auto; font-family: var(--text); }
+.reader {
+  max-width: 40rem; margin: 0 auto; font-family: var(--text);
+  background: var(--paper);
+  --surface: var(--paper);
+  border-radius: 1px;
+  box-shadow:
+    0 0 0 0.85rem var(--paper),
+    0 1px 0 color-mix(in srgb, var(--shade) 10%, transparent),
+    0 8px 20px color-mix(in srgb, var(--shade) 8%, transparent);
+}
 .reader article { margin-bottom: 2rem; }
 .page-mark { color: var(--muted); font-size: 0.8rem; font-family: var(--ui); }
 .mobile-only { display: none; }
+
+:root[data-theme="contrast"] .manuscript,
+:root[data-theme="contrast"] .reader {
+  box-shadow: 0 0 0 1px var(--ink);
+}
+:root[data-theme="contrast"] .spark,
+:root[data-theme="contrast"] .proposal,
+:root[data-theme="contrast"] .contract-blocks article {
+  box-shadow: none;
+}
 
 @media (max-width: 860px) {
   .mobile-only { display: inline-flex; }
@@ -177,4 +242,9 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   .desk { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto auto; }
   .assistant { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
   .canvas { padding: 1.4rem 1.1rem 2rem; }
+  .manuscript, .reader {
+    box-shadow:
+      0 0 0 0.4rem var(--paper),
+      0 6px 14px color-mix(in srgb, var(--shade) 8%, transparent);
+  }
 }
