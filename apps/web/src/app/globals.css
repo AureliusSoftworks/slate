@@ -6,7 +6,7 @@
   --composer: #f1e2d0;
   --rail: #e7e2d8;
   --ink: #241c16;
-  --muted: #6d6258;
+  --muted: #64594f;
   --line: #d4c9ba;
   --accent: #6e4b34;
   --proposal: #f4ecd0;
@@ -77,6 +77,14 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 a { color: inherit; }
 
 .shell { min-height: 100vh; display: flex; flex-direction: column; background: var(--ground); }
+/* The composer is the next action, so the desk stays in the window and the page scrolls inside the canvas. */
+.shell:has(.desk),
+.shell:has(> .canvas) {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+.shell > .canvas { flex: 1; min-height: 0; }
 .topbar {
   display: flex; justify-content: space-between; align-items: center; gap: 1rem;
   padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--chrome);
@@ -133,6 +141,7 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   overflow: auto; padding: 1rem 0.9rem 1.4rem;
   border-left: 1px solid var(--line); background: var(--rail);
   --surface: var(--rail);
+  min-height: 0;
 }
 .assistant h2, .assistant h3 { font-family: var(--text); font-weight: 500; }
 .assistant h2 { font-size: 1.2rem; margin: 0 0 0.4rem; }
@@ -178,7 +187,7 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   --surface: var(--composer);
 }
 .composer textarea { min-height: 4.5rem; font-family: var(--ui); font-size: 0.95rem; }
-.canvas { overflow: auto; padding: 2.4rem 7vw 3rem; background: var(--ground); --surface: var(--ground); }
+.canvas { overflow: auto; min-height: 0; padding: 2.4rem 7vw 3rem; background: var(--ground); --surface: var(--ground); }
 .manuscript {
   max-width: 38rem; margin: 0 auto; font-family: var(--text);
   font-size: 1.22rem; line-height: 1.6;
@@ -240,7 +249,10 @@ textarea { min-height: 7rem; resize: vertical; font-family: var(--text); font-si
   .topbar { flex-wrap: wrap; align-items: flex-start; }
   .brand { flex: 1 1 100%; }
   .desk { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto auto; }
-  .assistant { grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line); }
+  .assistant {
+    grid-column: 1; grid-row: 3; border-left: 0; border-top: 1px solid var(--line);
+    max-height: 15rem;
+  }
   .canvas { padding: 1.4rem 1.1rem 2rem; }
   .manuscript, .reader {
     box-shadow:
