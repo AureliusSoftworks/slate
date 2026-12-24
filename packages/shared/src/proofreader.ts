@@ -77,6 +77,23 @@ export function proofreadSlateSelection(
   return { lane: "proofreader", from: text, to: proposed };
 }
 
+/**
+ * A change is cosmetic when the words stay the same and only punctuation or spacing moves.
+ * The comma before “though” is optional. It is not a correction.
+ */
+export function slateProofChangeIsCosmetic(from: string, to: string): boolean {
+  if (from === to) return false;
+  return proofWords(from) === proofWords(to);
+}
+
+function proofWords(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9'\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Suggestion for any text field. Null when the field has no small fix. */
 export function slateInputSuggestion(value: string): string | null {
   const fix = applyFixes(value);

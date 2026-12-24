@@ -4,6 +4,7 @@ import {
   parseSlateProofDefault,
   proofreadSlateSelection,
   slateInputSuggestion,
+  slateProofChangeIsCosmetic,
 } from "./proofreader.js";
 
 describe("proofreader", () => {
@@ -22,6 +23,16 @@ describe("proofreader", () => {
     if (result.lane !== "proofreader") return;
     assert.match(result.to, /\bthe end of the lane/);
     assert.equal(result.to.includes("teh"), false);
+  });
+
+  it("treats the optional comma before though as cosmetic", () => {
+    const from =
+      "The night clerk found the coat on the north stair just after two, dripping onto the landing though no one had come in from the rain.";
+    const to =
+      "The night clerk found the coat on the north stair just after two, dripping onto the landing, though no one had come in from the rain.";
+    assert.equal(slateProofChangeIsCosmetic(from, to), true);
+    assert.equal(slateProofChangeIsCosmetic("She lost teh key", "She lost the key"), false);
+    assert.equal(slateProofChangeIsCosmetic(from, from), false);
   });
 
   it("suggests a fix for a text field and reads custom.toml", () => {

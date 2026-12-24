@@ -27,6 +27,7 @@ import {
   SLATE_PROVIDER_SECRET_MIN_LENGTH,
   SLATE_RECOMMENDER_MAX_CHARACTERS,
   proofreadSlateSelection,
+  slateProofChangeIsCosmetic,
   composeDeterministicDraft,
   composeDeterministicRevision,
   redactSlateSecrets,
@@ -1061,8 +1062,8 @@ export async function authorFromComposer(
       403,
       "provider_access_required",
       signedIn
-        ? "The Author needs a stored API key. Subscription sign-in does not call a model. No draft was written."
-        : "Store an API key before the Author can write. No model was called.",
+        ? "The Author needs a stored API key. Open Settings, then Provider access, then the API key field. Subscription sign-in does not call a model. No draft was written."
+        : "Open Settings, then Provider access, then the API key field, before the Author can write. No model was called.",
     );
   }
   assertTextOmitsProviderSecrets(db, ownerId, input.composer, "composer");
@@ -1226,7 +1227,7 @@ async function proofreadLongSelection(
     throw new SlateHttpError(
       403,
       "provider_access_required",
-      "The Proofreader needs a stored API key. Subscription sign-in does not call a model. No correction was written.",
+      "The Proofreader needs a stored API key. Open Settings, then Provider access, then the API key field. Subscription sign-in does not call a model. No correction was written.",
     );
   }
   assertTextOmitsProviderSecrets(db, ownerId, selection, "selection");
@@ -1248,9 +1249,12 @@ async function proofreadLongSelection(
       },
       fetchImpl,
     );
-    const unchanged = corrected === selection || corrected === selection.trim();
+    const unchanged =
+      corrected === selection ||
+      corrected === selection.trim() ||
+      slateProofChangeIsCosmetic(selection, corrected);
     const reading: SlateProofreading = unchanged
-      ? { lane: "clear" }
+      ? { lane: "clear", note: "Nothing to correct in that selection." }
       : { lane: "proofreader", from: selection, to: corrected };
     const fresh = sectionRow(db, ownerId, projectId, section.id);
     return settleProofreading(db, ownerId, projectId, fresh, reading);
@@ -1279,7 +1283,7 @@ export async function proofreadSectionSelection(
     throw new SlateHttpError(
       403,
       "provider_access_required",
-      "Store an API key or sign in before the Proofreader can read. No model was called.",
+      "Open Settings, then Provider access, then the API key field, before the Proofreader can read. No model was called.",
     );
   }
   const section = sectionRow(db, ownerId, projectId, input.sectionId);
@@ -1400,13 +1404,14 @@ export function assistantTurn(
     throw new SlateHttpError(
       403,
       "provider_access_required",
-      "Store an API key or sign in before the assistant asks another agent. No model was called.",
+      "Open Settings, then Provider access, then the API key field, before the assistant asks another agent. No model was called.",
     );
   }
   let reply = followSlatePage({
     sectionTitle: section.title,
     pageText: section.prose,
     selection: input.selection,
+    question: input.message,
   });
   if (intent.kind === "ask-author") {
     const authored = authorSlateComposer(input.selection.trim() || input.message, 0);
