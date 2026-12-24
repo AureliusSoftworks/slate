@@ -38,5 +38,30 @@ describe("assistant", () => {
     assert.doesNotMatch(reply, /Author or the Proofreader/);
     assert.doesNotMatch(reply, /She look”/);
     assert.equal(reply.includes("She look") && !reply.includes("She looked"), false);
+    const split = followSlatePage({
+      sectionTitle: "Opening scene",
+      pageText: [
+        "The night clerk found the coat on the north stair just after two. It was wet through, though no one had come in from the rain.",
+        "A note lay folded in its pocket. The bell already rang.",
+      ].join("\n\n"),
+      selection: "",
+      question: "What is on the stair?",
+    });
+    assert.match(split, /On the stair: a wet coat and a note that says the bell already rang/);
+  });
+
+  it("does not place a coat and note on the stair when they belong elsewhere", () => {
+    const page = [
+      "The stairwell was empty.",
+      "A wet coat hung by the lobby door. A note on the desk says the bell already rang.",
+    ].join("\n\n");
+    const reply = followSlatePage({
+      sectionTitle: "Opening scene",
+      pageText: page,
+      selection: "",
+      question: "What is on the stair?",
+    });
+    assert.doesNotMatch(reply, /On the stair: a wet coat/);
+    assert.match(reply, /won't change the manuscript/);
   });
 });

@@ -33,6 +33,8 @@ describe("proofreader", () => {
     assert.equal(slateProofChangeIsCosmetic(from, to), true);
     assert.equal(slateProofChangeIsCosmetic("She lost teh key", "She lost the key"), false);
     assert.equal(slateProofChangeIsCosmetic(from, from), false);
+    assert.equal(slateProofChangeIsCosmetic("the night clerk waited.", "The night clerk waited."), false);
+    assert.equal(slateProofChangeIsCosmetic("She left a cafe.", "She left a café."), false);
   });
 
   it("suggests a fix for a text field and reads custom.toml", () => {

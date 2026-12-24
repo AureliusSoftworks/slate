@@ -48,12 +48,28 @@ export function followSlatePage(input: {
 /** Answer a page question from the manuscript. Null when the page does not hold that answer. */
 function answerFromOpenPage(question: string, page: string): string | null {
   if (!/\bon the stair\b/i.test(question) || !page) return null;
-  const coat = /\bcoat\b/i.test(page) && /\bwet\b/i.test(page) ? "a wet coat" : /\bcoat\b/i.test(page) ? "a coat" : "";
-  const note = /bell already rang/i.test(page) ? "a note that says the bell already rang" : "";
+  const scope = stairAnswerScope(page);
+  if (!scope) return null;
+  const coat = /\bcoat\b/i.test(scope) && /\bwet\b/i.test(scope) ? "a wet coat" : /\bcoat\b/i.test(scope) ? "a coat" : "";
+  const note = /bell already rang/i.test(scope) ? "a note that says the bell already rang" : "";
   if (coat && note) return `On the stair: ${coat} and ${note}.`;
   if (coat) return `On the stair: ${coat}.`;
   if (note) return `On the stair: ${note}.`;
   return null;
+}
+
+/** The stair paragraph, plus the next one when it continues the coat, pocket, note, or bell. */
+function stairAnswerScope(page: string): string {
+  const paragraphs = page
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const index = paragraphs.findIndex((part) => /\bstair\b/i.test(part));
+  if (index < 0) return "";
+  const parts = [paragraphs[index]!];
+  const next = paragraphs[index + 1];
+  if (next && /\b(coat|pocket|note|bell)\b/i.test(next)) parts.push(next);
+  return parts.join(" ");
 }
 
 /** Keep a quote on whole words. A hard character cut can split the last word. */
