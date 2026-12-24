@@ -113,7 +113,7 @@ describe("provider access storage", () => {
       (error: unknown) =>
         error instanceof SlateHttpError &&
         error.code === "provider_access_required" &&
-        error.message.includes("Store an API key before"),
+        error.message.includes("Open Settings, then Provider access, then the API key field"),
     );
     recordExternalSubscription(db, "author-a", "anthropic");
     await assert.rejects(
@@ -355,7 +355,7 @@ describe("provider access storage", () => {
       (error: unknown) =>
         error instanceof SlateHttpError &&
         error.code === "provider_access_required" &&
-        error.message.includes("Store an API key or sign in"),
+        error.message.includes("Open Settings, then Provider access, then the API key field"),
     );
     saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
     const reading = await proofreadSectionSelection(
@@ -459,6 +459,43 @@ describe("provider access storage", () => {
     assert.equal(
       allowed.sections.find((item) => item.id === scene.id)?.prose,
       "She lost the key near the door.",
+    );
+  });
+
+  it("keeps an optional comma off the page and shows no proposal", async () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "North Stair",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose =
+      "The night clerk found the coat on the north stair just after two, dripping onto the landing though no one had come in from the rain.";
+    assert.ok(prose.length > 80);
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    saveProviderSecret(db, "author-a", "openai", "api_key", SECRET);
+    const cosmetic =
+      "The night clerk found the coat on the north stair just after two, dripping onto the landing, though no one had come in from the rain.";
+    const reading = await proofreadSectionSelection(
+      db,
+      "author-a",
+      project.id,
+      { sectionId: scene.id, selection: prose },
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: cosmetic } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    assert.equal(reading.applied, false);
+    assert.equal(reading.reading.lane, "clear");
+    assert.equal(
+      getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)?.prose,
+      prose,
     );
   });
 
@@ -637,5 +674,34 @@ describe("provider access storage", () => {
     assert.equal(remembered.rules.length, 1);
     const after = getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id);
     assert.equal(after?.prose, "She lost teh key.");
+  });
+
+  it("answers what is on the stair and leaves the manuscript unchanged", () => {
+    const db = openSlateDatabase(":memory:");
+    const project = createProject(db, "author-a", {
+      lane: "spark",
+      title: "North Stair",
+      sparkTemplate: "A bell rings once.",
+    });
+    const scene = project.sections.find((section) => section.kind === "scene")!;
+    const prose =
+      "The night clerk found the coat on the north stair. It was wet through. In the pocket was a note that says the bell already rang.";
+    saveSectionProse(db, "author-a", project.id, scene.id, {
+      expectedRevision: scene.revision,
+      prose,
+    });
+    const answered = assistantTurn(db, "author-a", project.id, {
+      sectionId: scene.id,
+      message: "What is on the stair?",
+      selection: "",
+      previousReply: "",
+    });
+    assert.match(answered.reply, /wet coat/);
+    assert.match(answered.reply, /note that says the bell already rang/);
+    assert.doesNotMatch(answered.reply, /Author or the Proofreader/);
+    assert.equal(
+      getProject(db, "author-a", project.id).sections.find((item) => item.id === scene.id)?.prose,
+      prose,
+    );
   });
 });

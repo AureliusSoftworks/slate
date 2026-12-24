@@ -67,6 +67,7 @@ export {
   parseSlateProofDefault,
   proofreadSlateSelection,
   slateInputSuggestion,
+  slateProofChangeIsCosmetic,
 } from "./proofreader.js";
 export type { SlateProofPermission, SlateProofreading } from "./proofreader.js";
 export {

@@ -877,7 +877,11 @@ function Desk({
                   (!project.planApproved && section?.kind !== "imported")
                 }
               >
-                {authorBusy ? "Writing…" : "Write"}
+                {authorBusy
+                  ? "Writing…"
+                  : !project.planApproved && section?.kind !== "imported"
+                    ? "Approve the plan to write"
+                    : "Write"}
               </button>
               <button type="button" disabled={!section || proofBusy} onClick={() => void checkSelection()}>
                 {proofBusy ? "Checking…" : "Check selection"}
