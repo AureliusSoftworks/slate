@@ -12,6 +12,7 @@ import {
   slateSubscriptionSignIn,
   SLATE_APP_VERSION,
   SLATE_RELEASE_APPS,
+  slateInstalledChannel,
   slateReleaseChannel,
   slateUpdateOffer,
 } from "@slate/shared";
@@ -165,10 +166,21 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function databasePath(): string {
   const configured = process.env.SLATE_DB_PATH;
-  if (configured) return configured;
+  if (configured) {
+    if (configured !== ":memory:") mkdirSync(path.dirname(configured), { recursive: true });
+    return configured;
+  }
   const dir = path.resolve(process.cwd(), "data");
   mkdirSync(dir, { recursive: true });
   return path.join(dir, "slate.sqlite");
+}
+
+function bundledChannel(): string | undefined {
+  try {
+    return readFileSync(path.resolve(process.cwd(), "packaging", "installed-channel"), "utf8");
+  } catch {
+    return undefined;
+  }
 }
 
 /** Loopback API for the local Slate desk. It does not listen on other interfaces. */
@@ -203,28 +215,32 @@ export function startSlateApi(dbPath = databasePath()): Promise<void> {
         return;
       }
       if (url.pathname === "/updates" && method === "GET") {
-        const installed = slateReleaseChannel(process.env.SLATE_CHANNEL);
+        const installed = slateInstalledChannel(process.env.SLATE_CHANNEL, bundledChannel());
         const app = SLATE_RELEASE_APPS[installed];
         const feedPath = path.resolve(process.cwd(), "packaging", "feeds", app.feedName);
         const feed = JSON.parse(readFileSync(feedPath, "utf8")) as {
           channel?: string;
           version?: string;
           notes?: string;
+          bundleId?: string;
         };
         const offer = slateUpdateOffer({
           installed,
           feedChannel: slateReleaseChannel(feed.channel),
           installedVersion: SLATE_APP_VERSION,
           feedVersion: typeof feed.version === "string" ? feed.version : "0.0.0",
+          feedBundleId: typeof feed.bundleId === "string" ? feed.bundleId : undefined,
         });
+        const releaseBuild = process.env.SLATE_RELEASE === "1";
         send(response, 200, {
           app,
           version: SLATE_APP_VERSION,
           offer,
           notes: typeof feed.notes === "string" ? feed.notes : "",
-          notarized: false,
-          notarizationGap:
-            "This build was packaged without a Mac, so the DMG is not signed or notarized.",
+          notarized: releaseBuild,
+          notarizationGap: releaseBuild
+            ? "Signed build. Updates stay on this app and do not replace the other one."
+            : "This build was packaged without a Mac, so the DMG is not signed or notarized.",
         });
         return;
       }

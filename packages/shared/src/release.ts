@@ -22,6 +22,24 @@ export function slateReleaseChannel(value: string | undefined): SlateReleaseChan
   return value === "beta" ? "beta" : "main";
 }
 
+/** A packaged app writes this. Only an explicit main or beta value counts. */
+export function slateBundledChannel(value: string | undefined): SlateReleaseChannel | null {
+  const trimmed = value?.trim();
+  if (trimmed === "beta" || trimmed === "main") return trimmed;
+  return null;
+}
+
+/**
+ * The file shipped inside the app wins, so a beta install cannot be pointed at
+ * main by clearing an environment variable.
+ */
+export function slateInstalledChannel(
+  envValue: string | undefined,
+  bundledValue: string | undefined,
+): SlateReleaseChannel {
+  return slateBundledChannel(bundledValue) ?? slateReleaseChannel(envValue);
+}
+
 function versionParts(version: string): number[] {
   return version.split(".").map((part) => {
     const parsed = Number.parseInt(part, 10);
@@ -47,15 +65,20 @@ export type SlateUpdateOffer =
 
 /**
  * An update may apply only to the app that asked. Main never installs beta, and beta never installs main.
+ * A feed that names the other bundle is refused even when its channel string matches.
  */
 export function slateUpdateOffer(input: {
   installed: SlateReleaseChannel;
   feedChannel: SlateReleaseChannel;
   installedVersion: string;
   feedVersion: string;
+  feedBundleId?: string;
 }): SlateUpdateOffer {
   const channel = input.installed;
-  if (input.installed !== input.feedChannel) {
+  const feedBundleId = input.feedBundleId?.trim();
+  const installedBundleId = SLATE_RELEASE_APPS[channel].bundleId;
+  // A matching channel string is not enough. The feed has to name this app's bundle.
+  if (input.installed !== input.feedChannel || (feedBundleId && feedBundleId !== installedBundleId)) {
     return { available: false, reason: "other_app", channel };
   }
   if (compareSlateVersions(input.installedVersion, input.feedVersion) <= 0) {

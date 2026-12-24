@@ -90,6 +90,7 @@ export {
   SLATE_APP_VERSION,
   SLATE_RELEASE_APPS,
   compareSlateVersions,
+  slateInstalledChannel,
   slateReleaseChannel,
   slateUpdateOffer,
 } from "./release.js";

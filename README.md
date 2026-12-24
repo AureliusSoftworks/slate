@@ -30,7 +30,7 @@ At the start of an empty scene, Spark talks through a direction. The manuscript 
 
 The shelf has an ephemeral projects chat. Sessions collapse. The replies come from the project list and from `/workflow` commands the writer saves, such as a repeated style or transition. The chat does not call a model and does not write into a manuscript.
 
-Two Mac apps install side by side: **Slate** (main) and **Slate Beta**. Each has its own bundle id and its own update feed. A beta update cannot replace main, and a main update cannot replace beta. `packaging/package-dmg.sh` lays out a DMG with `packaging/dmg-background.png` and an Applications shortcut, then signs and notarizes only on a Mac with Developer ID and a notarytool keychain profile. This checkout is Linux, so that script stops before signing. Nothing here was notarized.
+Two Mac apps install side by side: **Slate** (main) and **Slate Beta**. Each has its own bundle id and its own update feed. A beta update cannot replace main, and a main update cannot replace beta. `packaging/package-dmg.sh` builds that app, lays out a DMG with `packaging/dmg-background.png` and an Applications shortcut, then signs it on a Mac with Developer ID. It staples the notarization ticket only after Apple accepts. The packaged beta app reads the beta feed, and a feed for the other bundle is refused. Beta keeps its own library folder, so it does not write over Slate's manuscripts.
 
 Continuity in this session is **deterministic only**. Settled prose is snapshotted, hashed, and indexed in SQLite. There is no auxiliary extraction model. Review Circle, Atmosphere cues, and voice-learning Mirror are not implemented. Do not treat this build as saga-scale memory. The writer-facing Continuity capability stays at `v0.0`.
 
